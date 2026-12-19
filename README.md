@@ -1,0 +1,99 @@
+# LiteViz
+
+An ultra-lightweight (~447 KB standalone `.exe`, zero external runtime dependencies) system audio visualizer for Windows.
+
+LiteViz captures whatever audio is playing on your default Windows playback device via **WASAPI Loopback** (Spotify, YouTube, browsers, VLC, games, etc.) and renders **30 GPU-accelerated reactive shaders** in **Direct3D 11**. Designed to run smoothly when your PC is idle or alongside daily work, with minimal CPU/memory footprint and an optional 30 FPS Eco Mode.
+
+## Download
+
+Grab the latest standalone `liteviz.exe` from [Releases](https://github.com/aravindhms/liteviz/releases/latest) — no installer, DLLs, or runtime packages needed.
+
+## Features
+
+- **System-Wide Audio Capture**: WASAPI loopback capture with a 2048-point Hann-windowed FFT, 64 logarithmic frequency bands, waveform capture, onset/beat detection, and automatic gain control (AGC).
+- **30 Built-In Visualizers**: From neon waveform mosaics, LED equalizers, and polyrhythmic rings to volumetric fire, cosmic tunnels, and ambient night skies.
+- **Visual Settings Grid (`M` / `Tab` / Right-Click)**: Windows-style UI with live-rendered scene preview thumbnails so you can pick scenes at a glance, choose which scenes belong in Auto-Cycle, and tweak every option with automatic saving to `liteviz.ini`.
+- **Flexible Display Modes**: Fullscreen (`F` / `F11` / Double-Click), borderless window (`B`), Always-on-Top (`T`), Eco Mode 30 FPS cap (`E`), Keep-Screen-Awake toggle (`K`), and auto-hiding HUD + cursor after 2.5 seconds of inactivity.
+
+## Scenes
+
+1. **Glow Cubes** — Radial glowing wireframe cube wheel
+2. **Monster Spectrum** — Wide pink mirrored equalizer with space bokeh
+3. **Top & Bottom** — Mirrored vertical neon light pillars
+4. **Ring of Fire** — Volumetric turbulent blackbody fire ring
+5. **PlaneState** — Swirling electropaint 5-petal helix
+6. **Starburst** — Volumetric cyan radial light rays
+7. **LineBounce** — Bouncing neon laser polyline
+8. **Spider's Web** — Crisscrossing 3D neon web strands
+9. **Line of Fire** — Airy turbulent blackbody flame wall
+10. **Trinity** — Swirling 3-lobed electropaint loop
+11. **Ribbon Dance** — Interlocking rainbow spirograph crown
+12. **Particle Star** — 6-arm swirling cyan particle turbine
+13. **Information Flow** — Digital matrix data stream grid
+14. **Beyond the Stars** — Sweeping green-to-blue harmonic harp
+15. **Turn Table** — Twin tilted glowing green vinyl discs
+16. **Disco Ball** — Golden faceted mirror sphere and god rays
+17. **Block Spectrum** — Green LED block equalizer matrix
+18. **Color Blocks** — Multicolor rainbow LED equalizer with peak-hold caps
+19. **Nebula Tunnel** — 3D audio-warped space vortex
+20. **Plasma Ribbon** — Layered harmonic waves and orbital halo
+21. **Kaleido Mandala** — Symmetrical geometric pulse
+22. **Aurora Drift** — Calm ambient northern-lights screensaver
+23. **Basic Visualizer** — Center-mirrored B2-spline spectrum flame and wave halo
+24. **Retro Waves** — 80s skewed neon mosaic waveform on CRT phosphor mesh
+25. **Pulse Waves** — Five glowing horizontal harmonic pulse filaments
+26. **Chroma Beats** — Arching rainbow vertical pinstripes and rising wisps
+27. **Audiosurf III** — Mirrored polar optical eclipse corona ring
+28. **Circular Dots** — 80-dot colorful circular FFT ring
+29. **Spectrum Wheel** — Segmented cyan radial FFT wheel and violet pulse ring
+30. **Polyrhythm** — 21 concentric pentatonic orbital rings with radial chime flashes
+
+## Usage & CLI Flags
+
+```bat
+liteviz.exe
+```
+
+Optional command-line flags:
+
+| Flag | Description |
+| --- | --- |
+| `-f`, `--fullscreen` | Start in fullscreen |
+| `-b`, `--borderless` | Start in borderless window mode |
+| `-t`, `--top` | Keep window always on top |
+| `-e`, `--eco` | Eco mode (30 FPS cap for minimal GPU/battery usage) |
+| `-s <1..30>`, `--scene <1..30>` | Start on a specific scene number |
+| `--no-auto` | Disable 30-second automatic scene cycling |
+
+## Controls
+
+| Input | Action |
+| --- | --- |
+| `M` / `Tab` / Right-Click | Open/Close Settings Menu (or click `Settings [M]`) |
+| `Space` / `Right` / `Left` | Next / Previous scene |
+| `1` – `9`, `0`, `-`, `=` | Jump directly to scenes 1–12 |
+| `F` / `F11` / Double-Click | Toggle fullscreen |
+| `B` | Toggle borderless window |
+| `T` | Toggle Always-on-Top |
+| `A` | Toggle Auto-Cycle |
+| `S` | Toggle Punchy / Chill audio smoothing |
+| `G` | Toggle Auto-Gain Control (AGC) |
+| `Up` / `Down` | Adjust audio sensitivity |
+| `E` | Toggle Eco Mode (30 FPS) |
+| `K` | Toggle Keep-Screen-Awake |
+| `H` / `F1` | Toggle keyboard shortcut help overlay |
+| `Esc` / `Q` | Exit fullscreen / Quit |
+
+*(Mouse cursor and bottom HUD auto-hide after 2.5 seconds of inactivity.)*
+
+## Building from Source
+
+Requires MinGW-w64 (`g++` with C++17 and `windres`) on `PATH`:
+
+```bat
+build.bat
+```
+
+## Acknowledgments
+
+Built with native Win32, Direct3D 11, DXGI, and WASAPI. Scenes 23–30 incorporate HLSL adaptations inspired by community Shadertoy visualizers (`lsdGR8`, `XsGBzK`, `4tS3W3`, `lsffWX`, `MsBXRK`, `ldKSDh`, `wsjXzD`, `XXjXzz`).

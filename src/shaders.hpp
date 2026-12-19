@@ -1,0 +1,1898 @@
+#pragma once
+
+struct SceneDef {
+    const char* name;
+    const char* subtitle;
+    const char* fragSrc;
+};
+
+inline constexpr const char* kSceneVertexShaderHLSL = R"HLSL(
+struct VSOut {
+    float4 pos : SV_Position;
+    float2 uv  : TEXCOORD0;
+};
+
+VSOut main(uint id : SV_VertexID) {
+    VSOut o;
+    float2 p = float2((id << 1) & 2, id & 2);
+    o.pos = float4(p * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+    o.uv = float2(p.x, 1.0 - p.y);
+    return o;
+}
+)HLSL";
+
+inline constexpr const char* kHlslPreamble = R"HLSL(
+cbuffer SceneCB : register(b0) {
+    float2 uRes;
+    float  uTime;
+    float  uAudioTime;
+    float4 uAudio; // x=bass, y=mid, z=treble, w=beat
+    float4 uMeta;  // x=energy, y=centroid, z=signalLevel, w=unused
+};
+
+Texture2D uAudioTex : register(t0);
+SamplerState uAudioSamp : register(s0);
+
+struct PSIn {
+    float4 pos : SV_Position;
+    float2 uv  : TEXCOORD0;
+};
+
+float sampleSpec(float x) {
+    return uAudioTex.SampleLevel(uAudioSamp, float2(clamp(x, 0.004, 0.996), 0.25), 0).r;
+}
+
+float sampleSpecSlow(float x) {
+    return uAudioTex.SampleLevel(uAudioSamp, float2(clamp(x, 0.004, 0.996), 0.25), 0).g;
+}
+
+float sampleWave(float x) {
+    return uAudioTex.SampleLevel(uAudioSamp, float2(clamp(x, 0.004, 0.996), 0.75), 0).r * 2.0 - 1.0;
+}
+
+float3 palette(float t, float3 a, float3 b, float3 c, float3 d) {
+    return a + b * cos(6.2831853 * (c * t + d));
+}
+
+float2 rot2v(float2 v, float a) {
+    float c = cos(a);
+    float s = sin(a);
+    return float2(c * v.x - s * v.y, s * v.x + c * v.y);
+}
+
+float glmod(float x, float y) {
+    return x - y * floor(x / y);
+}
+
+float safeAtan2(float y, float x) {
+    return (abs(x) < 1e-6 && abs(y) < 1e-6) ? 0.0 : atan2(y, x);
+}
+
+float hash21(float2 p) {
+    p = frac(p * float2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return frac(p.x * p.y);
+}
+
+float invstep(float lo, float hi, float x) {
+    return 1.0 - smoothstep(lo, hi, x);
+}
+
+float vnoise(float2 p) {
+    float2 i = floor(p);
+    float2 f = frac(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + float2(1.0, 0.0));
+    float c = hash21(i + float2(0.0, 1.0));
+    float d = hash21(i + float2(1.0, 1.0));
+    return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+}
+
+float fbm(float2 p) {
+    float v = 0.0;
+    float a = 0.52;
+    for (int i = 0; i < 4; ++i) {
+        v += a * vnoise(p);
+        p = rot2v(p * 2.04, 0.44) + float2(13.7, 29.3);
+        a *= 0.50;
+    }
+    return v;
+}
+
+float3 fireBlackbody(float t) {
+    t = clamp(t, 0.0, 1.65);
+    float3 c0 = float3(0.0, 0.0, 0.0);
+    float3 c1 = float3(0.58, 0.03, 0.00);
+    float3 c2 = float3(1.00, 0.24, 0.01);
+    float3 c3 = float3(1.00, 0.68, 0.08);
+    float3 c4 = float3(1.00, 0.97, 0.78);
+    float3 c = lerp(c0, c1, smoothstep(0.00, 0.22, t));
+    c = lerp(c, c2, smoothstep(0.18, 0.54, t));
+    c = lerp(c, c3, smoothstep(0.48, 0.88, t));
+    c = lerp(c, c4, smoothstep(0.84, 1.38, t));
+    return c;
+}
+)HLSL";
+
+// Scene 1: Glow Cubes
+inline constexpr const char* kSceneGlowCubes = R"HLSL(
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uv = (fragCoord - 0.5 * uRes) / min(uRes.x, uRes.y);
+    float bass = uAudio.x;
+    float treble = uAudio.z;
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+
+    uv *= 1.0 - 0.09 * beat;
+    uv = rot2v(uv, uAudioTime * 0.18 + 0.08 * sin(uTime * 0.35));
+
+    float r = length(uv);
+    float ang = safeAtan2(uv.y, uv.x);
+    float numSpokes = 10.0;
+    float sector = 6.2831853 / numSpokes;
+
+    float spokeId = floor((ang + 3.14159265) / sector);
+    float localAng = glmod(ang + 3.14159265, sector) - sector * 0.5;
+    float2 sp = float2(cos(localAng), sin(localAng)) * r;
+
+    float3 col = float3(0.0, 0.0, 0.0);
+    float rStart = 0.145 + 0.020 * bass;
+    float rStep = 0.068 + 0.007 * beat;
+    if (r > 0.08 && r < 0.50) {
+        float spokeBand = sampleSpec(frac(spokeId * 0.1));
+        for (int i = 0; i < 5; ++i) {
+            float fi = (float)i;
+            float centerR = rStart + fi * rStep;
+            if (abs(r - centerR) > 0.048) continue;
+            float2 cp = sp - float2(centerR, 0.0);
+
+            float sVal = clamp(spokeBand * (0.88 + 0.18 * sin(fi * 1.3 + uAudioTime)), 0.0, 1.2);
+            cp = rot2v(cp, 0.16 * sin(uAudioTime * 0.8 + fi * 0.6 + spokeId) * (0.25 + 0.75 * sig));
+
+            float halfSize = (0.0155 + 0.0012 * fi) * (0.90 + 0.24 * sVal + 0.10 * beat);
+            float2 d = abs(cp) - float2(halfSize, halfSize);
+            float boxDist = length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
+
+            float outerCrisp = invstep(0.0012, 0.0042, abs(boxDist));
+            float outerBloom = 0.0045 / (abs(boxDist) + 0.0040);
+
+            float2 dInner = abs(cp) - float2(halfSize * 0.44, halfSize * 0.44);
+            float innerBox = length(max(dInner, 0.0)) + min(max(dInner.x, dInner.y), 0.0);
+            float innerCrisp = invstep(0.0010, 0.0036, abs(innerBox));
+            float innerBloom = 0.0028 / (abs(innerBox) + 0.0034);
+
+            float diag = abs(abs(cp.x) - abs(cp.y));
+            float cornerMask = smoothstep(halfSize * 0.38, halfSize * 0.50, max(abs(cp.x), abs(cp.y)))
+                             * invstep(halfSize * 0.94, halfSize * 1.06, max(abs(cp.x), abs(cp.y)));
+            float struts = (invstep(0.0012, 0.0045, diag) + 0.0022 / (diag + 0.0032)) * cornerMask;
+
+            float idlePulse = (0.5 + 0.5 * sin(uTime * 2.0 - fi * 0.55 + spokeId * 0.6)) * (1.0 - sig);
+            float brightness = 0.68 + 1.15 * sVal + 0.45 * beat + 0.25 * idlePulse;
+
+            float3 amberGlow = float3(1.0, 0.70, 0.04);
+            float3 hotGold = lerp(float3(1.0, 0.88, 0.18), float3(1.0, 0.98, 0.65), clamp(sVal * 0.65 + treble * 0.35, 0.0, 1.0));
+            float sectorFade = invstep(sector * 0.28, sector * 0.50, abs(localAng));
+
+            col += hotGold * (outerCrisp * 0.85 + innerCrisp * 0.65 + struts * 0.45) * brightness;
+            col += amberGlow * (outerBloom * 0.55 + innerBloom * 0.38) * brightness * exp(-abs(boxDist) * 18.0) * sectorFade;
+        }
+    }
+
+    col += float3(0.22, 0.14, 0.01) * exp(-r * 5.2) * (0.35 + 0.85 * bass);
+    col = col / (1.0 + col * 0.32);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 2: Monster Spectrum
+inline constexpr const char* kSceneMonsterSpectrum = R"HLSL(
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uv = fragCoord / uRes;
+    float aspect = uRes.x / max(uRes.y, 1.0);
+    float2 p = (uv - 0.5) * float2(aspect, 1.0);
+
+    float bass = uAudio.x;
+    float treble = uAudio.z;
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+
+    float3 col = float3(0.008, 0.005, 0.014);
+
+    for (int layer = 0; layer < 2; ++layer) {
+        float fl = (float)layer;
+        float scale = (layer == 0) ? 6.5 : 11.5;
+        float2 drift = float2(uTime * (0.04 + fl * 0.03), sin(uTime * 0.12 + fl) * 0.08);
+        float2 sg = (p + drift) * scale;
+        float2 id = floor(sg);
+        float2 f = frac(sg) - 0.5;
+        float h = hash21(id + fl * 37.0);
+        if (h > 0.78) {
+            float2 offset = float2(hash21(id + 11.3), hash21(id + 27.9)) - 0.5;
+            float d = length(f - offset * 0.42);
+            float radius = (layer == 0) ? (0.11 + 0.11 * frac(h * 17.0)) : (0.06 + 0.07 * frac(h * 29.0));
+            float star = invstep(radius * 0.10, radius, d) * 0.85 + exp(-d * 14.0) * 0.70;
+            float tw = 0.55 + 0.45 * sin(uTime * 1.8 + h * 40.0) * 0.5 + 0.45 * treble;
+            float3 starCol = lerp(float3(0.88, 0.93, 1.0), float3(1.0, 0.78, 0.94), frac(h * 7.0) * 0.35);
+            col += starCol * star * tw * (layer == 0 ? 0.75 : 0.48);
+        }
+    }
+
+    float halfSpan = 0.88 * aspect;
+    float uBar = (p.x / halfSpan) + 0.5;
+
+    if (uBar >= 0.0 && uBar <= 1.0) {
+        float numBars = 68.0;
+        float barPos = uBar * numBars;
+        float barId = floor(barPos);
+        float barCell = abs(frac(barPos) - 0.5);
+
+        float freqU = barId / (numBars - 1.0);
+        float sVal = sampleSpec(freqU * 0.94);
+        float sPeak = sampleSpecSlow(freqU * 0.94);
+
+        float idleWave = (0.038 + 0.022 * sin(freqU * 14.0 - uTime * 2.2)) * (1.0 - sig);
+        float barH = 0.028 + 0.27 * sVal + 0.07 * beat * (1.0 - freqU * 0.4) + idleWave;
+
+        float absY = abs(p.y);
+        float centerGap = smoothstep(0.002, 0.006, absY);
+        float horizMask = invstep(0.22, 0.43, barCell);
+        float segMask = 0.82 + 0.18 * smoothstep(-0.2, 0.5, sin(absY * 220.0));
+
+        float body = invstep(barH - 0.004, barH + 0.006, absY) * horizMask * centerGap * segMask;
+        float peakGlow = exp(-abs(absY - (0.028 + 0.27 * sPeak + idleWave)) * 50.0) * horizMask * (0.28 + 0.72 * sig);
+        float halo = exp(-max(absY - barH, 0.0) * 16.0) * invstep(0.0, barH + 0.18, absY) * (0.28 + 0.65 * sVal);
+
+        float3 pinkCore = lerp(float3(1.0, 0.12, 0.58), float3(1.0, 0.55, 0.88), clamp(sVal * 0.75 + bass * 0.25, 0.0, 1.0));
+        col += pinkCore * body * (1.15 + 0.75 * sVal);
+        col += float3(1.0, 0.68, 0.92) * peakGlow * 0.75;
+        col += float3(0.95, 0.08, 0.54) * halo * 0.75;
+    }
+
+    col = col / (1.0 + col * 0.30);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 3: Top & Bottom (Mirrored vertical neon light pillars)
+inline constexpr const char* kSceneTopAndBottom = R"HLSL(
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uv = fragCoord / uRes;
+    float aspect = uRes.x / max(uRes.y, 1.0);
+    float2 p = (uv - 0.5) * float2(aspect, 1.0);
+
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+
+    float3 col = float3(0.0, 0.0, 0.0);
+    float absY = abs(p.y);
+
+    float gap = 0.018;
+    if (absY > gap) {
+        float y = absY - gap;
+        float span = 0.72 * aspect;
+        float ux = (p.x / span) + 0.5;
+
+        if (ux >= 0.0 && ux <= 1.0) {
+            float numLanes = 24.0;
+            float lanePos = ux * numLanes;
+            float baseLane = floor(lanePos);
+
+            for (int dl = -1; dl <= 1; ++dl) {
+                float laneId = baseLane + (float)dl;
+                if (laneId < 0.0 || laneId >= numLanes) continue;
+                float dx = lanePos - (laneId + 0.5);
+
+                float freqU = laneId / (numLanes - 1.0);
+                float sVal = sampleSpec(clamp(freqU * 0.94, 0.01, 0.98));
+                float sL = sampleSpec(clamp(freqU * 0.94 - 0.07, 0.01, 0.98));
+                float sR = sampleSpec(clamp(freqU * 0.94 + 0.07, 0.01, 0.98));
+                float localAvg = 0.5 * (sL + sR);
+
+                // Emphasize standout peaks with clean dark gaps between inactive lanes
+                float peak = max(0.0, sVal - localAvg * 0.62) * 2.1 + pow(max(sVal, 1e-4), 1.65) * 0.45;
+                float idle = pow(max(0.0, sin(laneId * 2.1 + uTime * 1.2)), 6.0) * 0.48 * (1.0 - sig);
+                float intensity = clamp(peak * sig + idle, 0.0, 1.45);
+
+                if (intensity > 0.02) {
+                    float height = 0.04 + 0.36 * intensity + 0.06 * beat * intensity;
+                    float vertFade = exp(-y / max(height * 0.55, 0.03)) * invstep(height * 1.2, height * 2.2, y);
+                    float coreBeam = exp(-dx * dx * 44.0) * vertFade;
+                    float softHalo = exp(-dx * dx * 12.0) * exp(-y / max(height * 0.72, 0.04)) * invstep(height * 1.4, height * 2.6, y);
+
+                    float3 pillarCol = palette(freqU * 0.85 + uTime * 0.02,
+                                               float3(0.48, 0.50, 0.62),
+                                               float3(0.48, 0.46, 0.46),
+                                               float3(1.0, 1.0, 0.9),
+                                               float3(0.20, 0.42, 0.75));
+
+                    float3 hotCore = lerp(pillarCol, float3(1.0, 0.99, 1.0), clamp(vertFade * 0.90, 0.0, 1.0));
+                    col += hotCore * coreBeam * (0.55 + 1.55 * intensity);
+                    col += pillarCol * softHalo * (0.20 + 0.75 * intensity);
+                }
+            }
+        }
+    }
+
+    col = col / (1.0 + col * 0.32);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 4: Ring of Fire (Volumetric turbulent blackbody fire ring)
+inline constexpr const char* kSceneRingOfFire = R"HLSL(
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uv = (fragCoord - 0.5 * uRes) / min(uRes.x, uRes.y);
+    float bass = uAudio.x;
+    float mid = uAudio.y;
+    float treble = uAudio.z;
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+
+    float r = length(uv);
+    float ang = safeAtan2(uv.y, uv.x);
+    float2 dir = uv / max(r, 1e-4);
+
+    // Smooth periodic spectrum modulation around 360 degrees
+    float bandU = 0.06 + 0.65 * (0.5 + 0.5 * cos(ang * 3.0 + uTime * 0.2));
+    float sVal = sampleSpec(bandU);
+    float uniformE = 0.50 * sVal + 0.30 * bass + 0.25 * mid;
+
+    float ringR = 0.225 + 0.018 * bass;
+    float outerReach = 0.115 + 0.135 * uniformE + 0.045 * beat + 0.025 * (1.0 - sig);
+    float innerReach = 0.048 + 0.022 * bass;
+    float normDist = (r >= ringR) ? (r - ringR) / max(outerReach, 0.04)
+                                  : (ringR - r) / max(innerReach, 0.03);
+
+    float fuelProfile = exp(-normDist * normDist * 1.95) * smoothstep(0.03, 0.12, r);
+    float3 col = float3(0.0, 0.0, 0.0);
+    if (fuelProfile > 0.015) {
+        float flow = uAudioTime * 1.45 + uTime * 1.85;
+        // Swirl + outward advection for realistic rising/licking flame tongues
+        float2 tang = float2(-dir.y, dir.x);
+        float2 fp = uv * 7.8 - dir * flow + tang * (0.35 * sin(uTime * 0.4) * r);
+        float2 q = float2(fbm(fp), fbm(fp + float2(5.2, 1.3)));
+        float turb = fbm(fp + 1.95 * q);
+
+        float temp = fuelProfile * (0.42 + 1.38 * turb) * (0.80 + 0.65 * uniformE + 0.50 * beat);
+
+        // Subtle glowing sparks drifting outward from the fire ring
+        if (r > ringR && r < ringR + 0.34) {
+            float2 spGrid = uv * 26.0 - dir * (flow * 1.8);
+            float sparkNoise = vnoise(spGrid + q * 1.5);
+            float sparkMask = smoothstep(0.84, 0.96, sparkNoise) * exp(-max(r - ringR, 0.0) * 5.0) * smoothstep(ringR, ringR + 0.05, r);
+            temp += sparkMask * (0.55 + 0.85 * treble + 0.55 * beat);
+        }
+        col = fireBlackbody(temp);
+    }
+    // Warm ambient smoke/ember glow around the ring
+    col += float3(0.28, 0.04, 0.00) * exp(-abs(r - ringR) * 9.0) * (0.25 + 0.45 * bass + 0.30 * beat);
+
+    col = col / (1.0 + col * 0.25);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 5: PlaneState (Swirling electropaint 5-petal helix)
+inline constexpr const char* kScenePlaneState = R"HLSL(
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uv = (fragCoord - 0.5 * uRes) / min(uRes.x, uRes.y);
+    float bass = uAudio.x;
+    float mid = uAudio.y;
+    float treble = uAudio.z;
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+
+    uv *= 1.0 - 0.08 * beat;
+    float r = length(uv);
+    float3 col = float3(0.0, 0.0, 0.0);
+    if (r > 0.022 && r < 0.56) {
+        float ang = safeAtan2(uv.y, uv.x);
+        float spiralSpin = uAudioTime * 0.32 + uTime * 0.14;
+        float baseSwirl = ang + r * (2.6 + 0.8 * sin(uTime * 0.25)) - spiralSpin;
+        float sVal = sampleSpec(clamp(0.10 + 0.72 * (0.5 + 0.5 * cos(5.0 * baseSwirl)), 0.02, 0.95));
+        float energyBoost = 0.95 + 0.85 * mid + 0.55 * treble + 0.55 * beat;
+
+        // 7 layered twisting electropaint silk ribbons forming the 5-lobed vortex
+        for (int i = 0; i < 7; ++i) {
+            float fi = (float)i;
+            float tNorm = fi / 6.0;
+
+            float swirl = baseSwirl + fi * 0.125;
+            float lobe = 0.5 + 0.5 * cos(5.0 * swirl + 0.35 * sin(uAudioTime * 0.45 + fi * 0.25));
+            float sqLobe = sqrt(max(lobe, 1e-4));
+
+            float maxR = (0.28 + 0.09 * bass + 0.05 * beat) * (0.82 + 0.26 * tNorm);
+            float rEdge = 0.045 + maxR * lerp(lobe, sqLobe, 0.55) * (0.80 + 0.35 * sVal * sig);
+
+            float distEdge = abs(r - rEdge);
+            float rimGlow = (0.0046 / (distEdge + 0.0040)) * smoothstep(0.025, 0.075, r);
+            float ratioR = clamp(r / max(rEdge, 0.05), 0.0, 1.0);
+            float silkFill = invstep(rEdge - 0.012, rEdge + 0.006, r)
+                           * smoothstep(0.035, 0.095, r)
+                           * (ratioR * sqrt(max(ratioR, 1e-4)));
+
+            float3 pCol = palette(tNorm * 0.22 + uTime * 0.025 + lobe * 0.18 + 0.74,
+                                  float3(0.48, 0.36, 0.62),
+                                  float3(0.36, 0.32, 0.38),
+                                  float3(1.0, 1.0, 1.0),
+                                  float3(0.08, 0.22, 0.52));
+
+            col += pCol * silkFill * 0.25 * energyBoost;
+            col += lerp(pCol, float3(0.98, 0.92, 1.0), 0.55) * rimGlow * 0.34 * energyBoost;
+        }
+
+        // Dark vortex eye at very center
+        col *= smoothstep(0.022, 0.068, r);
+        col = col / (1.0 + col * 0.34);
+    }
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 6: Starburst (Volumetric cyan radial rays)
+inline constexpr const char* kSceneStarburst = R"HLSL(
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uv = (fragCoord - 0.5 * uRes) / min(uRes.x, uRes.y);
+    float bass = uAudio.x;
+    float mid = uAudio.y;
+    float treble = uAudio.z;
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+
+    float r = length(uv);
+    float ang = safeAtan2(uv.y, uv.x);
+    float rotA = ang + uAudioTime * 0.22 + 0.12 * sin(uTime * 0.35);
+
+    // Multi-frequency radial beams modulated by spectrum around the circle
+    float uAng = glmod(rotA, 6.2831853) / 6.2831853;
+    float sAng = sampleSpec(abs(uAng * 2.0 - 1.0) * 0.92);
+
+    float ray1 = 0.5 + 0.5 * cos(rotA * 22.0 + sin(uTime * 0.7) * 1.4);
+    float ray2 = 0.5 + 0.5 * cos(rotA * 37.0 - uAudioTime * 0.9);
+    float ray3 = 0.5 + 0.5 * cos(rotA * 13.0 + uTime * 0.45);
+
+    float rays = pow(max(ray1, 1e-4), 2.4) * 0.55
+               + pow(max(ray2, 1e-4), 3.2) * 0.35
+               + pow(max(ray3, 1e-4), 1.8) * 0.30;
+
+    float radialFalloff = exp(-r * (1.55 - 0.55 * bass - 0.30 * beat));
+    float beamPower = (0.45 + 0.85 * sAng + 0.45 * mid + 0.50 * beat) * (0.65 + 0.35 * sig + 0.25 * (1.0 - sig));
+
+    float coreSize = 0.014 + 0.010 * bass + 0.010 * beat;
+    float centerStar = coreSize / (r + 0.008);
+
+    float3 deepBlue = float3(0.0, 0.26, 0.46);
+    float3 electricCyan = float3(0.04, 0.68, 0.98);
+    float3 rayCol = lerp(deepBlue, electricCyan, clamp(rays * 0.75 + sAng * 0.4 + treble * 0.25, 0.0, 1.0));
+
+    float3 col = float3(0.0, 0.02, 0.04);
+    col += rayCol * (0.25 + rays) * radialFalloff * beamPower;
+    col += float3(0.55, 0.94, 1.0) * pow(max(centerStar, 1e-4), 1.35) * (0.55 + 0.55 * beat);
+
+    // Subtle outer vignette
+    col *= invstep(0.65, 1.35, r) * 0.80 + 0.20;
+    col = col / (1.0 + col * 0.35);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 7: LineBounce (Bouncing neon laser polyline)
+inline constexpr const char* kSceneLineBounce = R"HLSL(
+float segDist(float2 p, float2 a, float2 b) {
+    float2 pa = p - a;
+    float2 ba = b - a;
+    float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
+    return length(pa - ba * h);
+}
+
+float2 bouncePt(float t, float sx, float sy, float px, float py, float aspect) {
+    float x = abs(frac(t * sx + px) * 2.0 - 1.0) * 2.0 - 1.0;
+    float y = abs(frac(t * sy + py) * 2.0 - 1.0) * 2.0 - 1.0;
+    return float2(x * 0.44 * aspect, y * 0.42);
+}
+
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uv = fragCoord / uRes;
+    float aspect = uRes.x / max(uRes.y, 1.0);
+    float2 p = (uv - 0.5) * float2(aspect, 1.0);
+
+    float bass = uAudio.x;
+    float mid = uAudio.y;
+    float treble = uAudio.z;
+    float beat = uAudio.w;
+
+    float3 col = float3(0.0, 0.0, 0.0);
+    float tNow = uAudioTime * 0.22 + uTime * 0.08;
+    float sPeak = 0.45 * bass + 0.35 * mid + 0.25 * treble;
+    float sBand = sampleSpec(clamp(uv.x * 0.85 + 0.05, 0.02, 0.95));
+
+    // Draw main laser polyline + 1 smooth trailing echo (6 segments each)
+    for (int echo = 0; echo < 2; ++echo) {
+        float fe = (float)echo;
+        float t = tNow - fe * (0.055 + 0.025 * bass);
+        float fade = (echo == 0) ? 1.0 : 0.45;
+
+        float2 prevPt = bouncePt(t, 0.71, 0.53, 0.13, 0.27, aspect);
+        for (int k = 1; k <= 6; ++k) {
+            float fk = (float)k;
+            float sx = 0.43 + 0.19 * frac(fk * 0.371 + 0.17);
+            float sy = 0.37 + 0.23 * frac(fk * 0.618 + 0.29);
+            float2 curPt = bouncePt(t, sx, sy, fk * 0.17, fk * 0.31, aspect);
+
+            float d = segDist(p, prevPt, curPt);
+            if (d < 0.06) {
+                float glow = (0.0036 + 0.0024 * sBand + 0.0020 * beat) / (d + 0.0026);
+                float crisp = invstep(0.0010, 0.0044, d);
+
+                float3 lineCol = lerp(float3(0.82, 0.20, 0.72), float3(1.0, 0.52, 0.94), clamp(sBand * 0.6 + sPeak * 0.4, 0.0, 1.0));
+                col += lineCol * (glow * 0.52 + crisp * 0.65) * fade * (0.78 + 0.65 * mid + 0.45 * beat);
+            }
+            prevPt = curPt;
+        }
+    }
+
+    col = col / (1.0 + col * 0.32);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 8: In a Spider's Web (Crisscrossing 3D neon web beams)
+inline constexpr const char* kSceneSpidersWeb = R"HLSL(
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uv = fragCoord / uRes;
+    float aspect = uRes.x / max(uRes.y, 1.0);
+    float2 p = (uv - 0.5) * float2(aspect, 1.0);
+
+    float bass = uAudio.x;
+    float treble = uAudio.z;
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+
+    p = rot2v(p, 0.15 * sin(uTime * 0.18) + uAudioTime * 0.04);
+    float3 col = float3(0.0, 0.0, 0.0);
+
+    for (int i = 0; i < 8; ++i) {
+        float fi = (float)i;
+        float seed = fi * 1.6180339;
+        float angle = seed * 2.39996 + 0.12 * sin(uTime * 0.25 + fi);
+        float2 dir = float2(cos(angle), sin(angle));
+        float2 nrm = float2(-dir.y, dir.x);
+
+        float offset = 0.34 * sin(fi * 2.17 + uTime * 0.12);
+        float perp = dot(p, nrm) - offset;
+        if (abs(perp) > 0.045) continue;
+        float along = dot(p, dir);
+
+        float bandU = clamp(fi / 7.0, 0.02, 0.96);
+        float sVal = sampleSpec(bandU);
+
+        // Perspective-like varying strand thickness + segmented LED pulse pattern
+        float width = 0.0026 + 0.0040 * frac(seed * 3.7) + 0.0025 * sVal;
+        float lineCore = width / (abs(perp) + width * 0.85);
+
+        float speed = (1.6 + 1.8 * frac(seed * 5.3)) * (((uint)i % 2u == 0u) ? 1.0 : -1.0);
+        float segFreq = 24.0 + 16.0 * frac(seed * 2.9);
+        float sWave = 0.5 + 0.5 * sin(along * segFreq - uAudioTime * speed - fi * 3.0);
+        float pulse = 0.32 + 0.68 * (sWave * sWave);
+        float packet = 0.45 + 0.55 * sin(along * 4.5 + uTime * speed * 0.5 + fi);
+
+        uint cMod = (uint)i % 3u;
+        float3 strandCol = (cMod == 0u) ? float3(1.0, 0.86, 0.08)
+                         : ((cMod == 1u) ? float3(0.08, 0.84, 1.0)
+                                         : float3(0.18, 0.96, 0.32));
+
+        float energy = (0.60 + 1.05 * sVal + 0.45 * beat) * (0.75 + 0.25 * sig);
+        float coreBright = lineCore * sqrt(max(lineCore, 1e-4));
+        col += strandCol * coreBright * pulse * packet * energy * 0.65;
+        col += float3(1.0, 0.98, 0.90) * invstep(0.0010, width * 0.80, abs(perp)) * pulse * energy * 0.32;
+    }
+
+    col += col * (0.25 * treble + 0.20 * beat);
+    col = col / (1.0 + col * 0.35);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 9: Line of Fire (Airier turbulent blackbody fire tongues)
+inline constexpr const char* kSceneLineOfFire = R"HLSL(
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uv = fragCoord / uRes;
+    float aspect = uRes.x / max(uRes.y, 1.0);
+    float2 p = float2((uv.x - 0.5) * aspect, uv.y);
+
+    float bass = uAudio.x;
+    float mid = uAudio.y;
+    float treble = uAudio.z;
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+
+    float symU = abs(uv.x * 2.0 - 1.0);
+    float sVal = 0.60 * sampleSpec(clamp(symU * 0.92, 0.02, 0.96))
+               + 0.40 * sampleSpec(clamp(uv.x * 0.92, 0.02, 0.96));
+    float flameH = 0.16 + 0.30 * sVal + 0.10 * bass + 0.10 * beat + 0.04 * (1.0 - sig);
+    float vertProfile = exp(-pow(max(p.y / max(flameH, 0.05), 1e-4), 1.35) * 2.15);
+
+    float3 col = float3(0.0, 0.0, 0.0);
+    if (vertProfile > 0.015 && uv.x > 0.002 && uv.x < 0.998) {
+        float flow = uAudioTime * 2.0 + uTime * 2.5;
+        float2 fp = float2(p.x * 5.6, p.y * 5.2 - flow);
+        float2 q = float2(fbm(fp), fbm(fp + float2(4.1, 8.3)));
+        float turb = fbm(fp + 2.1 * q);
+
+        float flameWisp = smoothstep(0.36, 0.80, turb);
+        float baseBed = exp(-p.y * 34.0) * (0.28 + 0.30 * bass + 0.22 * beat) * (0.45 + 0.55 * turb);
+        float temp = vertProfile * flameWisp * (1.25 + 0.85 * sVal + 0.55 * beat) + baseBed;
+
+        if (p.y > 0.05 && p.y < 0.55) {
+            float2 ep = float2(p.x * 22.0, p.y * 22.0 - flow * 2.4) + q * 1.6;
+            float sparkN = vnoise(ep);
+            float sparks = smoothstep(0.87, 0.97, sparkN) * exp(-p.y * 2.8) * smoothstep(0.06, 0.20, p.y);
+            temp += sparks * (0.50 + 0.80 * treble + 0.50 * beat);
+        }
+
+        temp *= smoothstep(0.0, 0.05, uv.x) * invstep(0.95, 1.0, uv.x);
+        col = fireBlackbody(temp);
+    }
+    col += float3(0.14, 0.02, 0.00) * exp(-p.y * 7.0) * (0.20 + 0.35 * mid + 0.25 * bass);
+    col = col / (1.0 + col * 0.25);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 10: Trinity (Swirling 3-lobed pink/magenta electropaint trefoil)
+inline constexpr const char* kSceneTrinity = R"HLSL(
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uv = (fragCoord - 0.5 * uRes) / min(uRes.x, uRes.y);
+    float bass = uAudio.x;
+    float mid = uAudio.y;
+    float treble = uAudio.z;
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+
+    uv *= 1.0 - 0.08 * beat;
+    float r = length(uv);
+    float3 col = float3(0.0, 0.0, 0.0);
+    if (r < 0.55) {
+        float ang = safeAtan2(uv.y, uv.x);
+        float spin = uAudioTime * 0.28 + uTime * 0.15;
+        float baseSwirl = ang + r * (1.8 + 0.6 * cos(uTime * 0.3)) - spin;
+        float sVal = sampleSpec(clamp(0.06 + 0.80 * (0.5 + 0.5 * cos(3.0 * baseSwirl)), 0.02, 0.96));
+        float boost = 0.88 + 0.78 * mid + 0.48 * treble + 0.45 * beat;
+
+        for (int i = 0; i < 6; ++i) {
+            float fi = (float)i;
+            float tNorm = fi / 5.0;
+
+            float swirl = baseSwirl + fi * 0.21;
+            float lobe = 0.5 + 0.5 * cos(3.0 * swirl + 0.4 * sin(uAudioTime * 0.4 + fi * 0.3));
+            float sqLobe = sqrt(max(lobe, 1e-4));
+
+            float rTarget = 0.09 + (0.24 + 0.09 * bass + 0.06 * beat) * lerp(lobe, sqLobe, 0.35) * (0.82 + 0.32 * sVal * sig);
+            float dEdge = abs(r - rTarget);
+
+            float rim = 0.0056 / (dEdge + 0.0048);
+            float ratioR = clamp(r / max(rTarget, 0.05), 0.0, 1.0);
+            float fill = invstep(rTarget - 0.014, rTarget + 0.008, r)
+                       * smoothstep(0.03, 0.09, r)
+                       * (0.35 + 0.65 * ratioR * sqrt(max(ratioR, 1e-4)));
+
+            float3 tCol = palette(tNorm * 0.16 + uTime * 0.02 + lobe * 0.12 + 0.80,
+                                  float3(0.62, 0.38, 0.66),
+                                  float3(0.32, 0.24, 0.30),
+                                  float3(1.0, 1.0, 1.0),
+                                  float3(0.05, 0.18, 0.48));
+
+            col += tCol * fill * 0.24 * boost;
+            col += lerp(tCol, float3(0.98, 0.90, 1.0), 0.60) * rim * 0.32 * boost;
+        }
+    }
+
+    // Soft pastel center triangle aura
+    col += float3(0.24, 0.18, 0.36) * exp(-r * 6.0) * (0.45 + 0.65 * bass);
+    col = col / (1.0 + col * 0.34);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 11: Ribbon Dance (Interlocking radial spiky rainbow crown)
+inline constexpr const char* kSceneRibbonDance = R"HLSL(
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uv = (fragCoord - 0.5 * uRes) / min(uRes.x, uRes.y);
+    float bass = uAudio.x;
+    float mid = uAudio.y;
+    float treble = uAudio.z;
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+
+    uv *= 1.0 - 0.08 * beat;
+    float r = length(uv);
+    float ang = safeAtan2(uv.y, uv.x);
+
+    float3 col = float3(0.0, 0.0, 0.0);
+
+    // Symmetrical interlocking jagged spirograph ribbons around a dark center circle
+    float innerVoid = 0.15 + 0.025 * bass;
+
+    // Vertical rainbow gradient: lime/green top -> white/cyan middle -> lavender/violet bottom
+    float yNorm = clamp(uv.y * 1.35 + 0.5, 0.0, 1.0);
+    float3 crownCol = lerp(
+        lerp(float3(0.75, 0.48, 0.98), float3(0.88, 0.96, 1.0), smoothstep(0.15, 0.52, yNorm)),
+        float3(0.55, 0.98, 0.32),
+        smoothstep(0.48, 0.88, yNorm)
+    );
+
+    for (int i = 0; i < 6; ++i) {
+        float fi = (float)i;
+        float dirSign = ((uint)i % 2u == 0u) ? 1.0 : -1.0;
+        float petals = 14.0 + 4.0 * floor(fi * 0.5);
+        float phase = (uAudioTime * 0.65 + uTime * 0.25) * dirSign + fi * 0.85;
+
+        // Sharp spiky triangle wave around the circle
+        float raw = frac((ang / 6.2831853) * petals + phase * 0.15);
+        float spike = 1.0 - abs(raw * 2.0 - 1.0);
+
+        float bandU = clamp(abs(ang) / 3.1415926 * 0.90 + fi * 0.04, 0.02, 0.96);
+        float sVal = sampleSpec(bandU);
+
+        float reach = (0.14 + 0.03 * fi) * (0.72 + 0.65 * sVal * sig + 0.30 * beat + 0.20 * (1.0 - sig));
+        float rCurve = innerVoid + spike * reach;
+
+        float d = abs(r - rCurve);
+        float lineGlow = (0.0024 / (d + 0.0022)) * (0.65 + 0.75 * mid + 0.45 * treble + 0.45 * beat);
+        float crisp = invstep(0.0010, 0.0042, d);
+
+        float3 tint = lerp(crownCol, float3(1.0, 0.98, 1.0), 0.25 * (1.0 - fi / 5.0));
+        col += tint * (lineGlow * 0.45 + crisp * 0.55) * 0.65;
+    }
+
+    // Clean dark center circle
+    col *= smoothstep(innerVoid - 0.008, innerVoid + 0.010, r);
+    col = col / (1.0 + col * 0.32);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 12: Particle Star (6-arm cyan particle turbine)
+inline constexpr const char* kSceneParticleStar = R"HLSL(
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uv = (fragCoord - 0.5 * uRes) / min(uRes.x, uRes.y);
+    float bass = uAudio.x;
+    float mid = uAudio.y;
+    float treble = uAudio.z;
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+
+    uv *= 1.0 - 0.08 * beat;
+    uv = rot2v(uv, uAudioTime * 0.22 + 0.08 * sin(uTime * 0.3));
+
+    float r = length(uv);
+    float ang = safeAtan2(uv.y, uv.x);
+    float numArms = 6.0;
+    float sector = 6.2831853 / numArms;
+
+    float3 col = float3(0.0, 0.0, 0.0);
+
+    float swirl = ang - r * 3.8 - uAudioTime * 0.65;
+    float coreLobe = 0.5 + 0.5 * cos(numArms * swirl);
+    float coreRingR = 0.125 + 0.025 * bass;
+    float coreRing = exp(-pow((r - coreRingR) / 0.022, 2.0)) * (0.35 + 0.85 * pow(max(coreLobe, 1e-4), 2.5));
+    col += float3(0.45, 0.90, 1.0) * coreRing * (0.95 + 0.75 * beat);
+
+    float armId = floor((ang + 3.14159265) / sector);
+    float localAng = glmod(ang + 3.14159265, sector) - sector * 0.5;
+    float2 sp = float2(cos(localAng), sin(localAng)) * r;
+
+    float bandU = clamp(frac(armId * 0.17) * 0.85 + 0.05, 0.02, 0.95);
+    float sVal = sampleSpec(bandU);
+
+    float coneHalf = 0.022 + 0.18 * max(sp.x - 0.08, 0.0);
+    float inCone = exp(-pow(sp.y / max(coneHalf, 0.02), 2.0) * 2.2) * smoothstep(0.09, 0.16, sp.x);
+
+    float flow = uAudioTime * 2.2 + uTime * 1.4;
+    float2 gp = float2(sp.x * 46.0 - flow, sp.y * 48.0);
+    float2 gid = floor(gp);
+    float2 gf = frac(gp) - 0.5;
+    float h = hash21(gid + armId * 31.0);
+    if (h > 0.36) {
+        float2 jit = float2(hash21(gid + 11.1), hash21(gid + 23.7)) - 0.5;
+        float d = length(gf - jit * 0.45);
+        float pt = invstep(0.04, 0.34, d) + exp(-d * 9.0) * 0.65;
+        float radFade = exp(-max(sp.x - 0.14, 0.0) * (3.2 - 1.1 * sVal - 0.6 * beat));
+        float3 iceCol = lerp(float3(0.08, 0.65, 1.0), float3(0.78, 0.96, 1.0), frac(h * 13.0) * 0.6 + 0.3 * treble);
+        col += iceCol * pt * inCone * radFade * (0.65 + 1.05 * sVal + 0.45 * mid + 0.40 * sig);
+    }
+
+    col += float3(0.05, 0.35, 0.65) * inCone * exp(-sp.x * 3.8) * (0.30 + 0.65 * sVal);
+    col *= smoothstep(0.035, 0.085, r);
+    col = col / (1.0 + col * 0.32);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 13: Information Flow (Digital data stream matrix)
+inline constexpr const char* kSceneInfoFlow = R"HLSL(
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uv = fragCoord / uRes;
+    float aspect = uRes.x / max(uRes.y, 1.0);
+    float2 p = (uv - 0.5) * float2(aspect, 1.0);
+
+    float bass = uAudio.x;
+    float mid = uAudio.y;
+    float treble = uAudio.z;
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+
+    float3 col = float3(0.006, 0.008, 0.010);
+
+    float2 gScale = float2(24.0, 20.0);
+    float2 gp = p * gScale;
+    float colId = floor(gp.x);
+    float rowId = floor(gp.y);
+
+    float colSeed = hash21(float2(colId, 7.13));
+    float vSpeed = (1.2 + 2.6 * colSeed) * (glmod(colId, 2.0) < 0.5 ? 1.0 : -1.0);
+    float vPos = gp.y + (uAudioTime * 1.4 + uTime * 0.9) * vSpeed + colSeed * 40.0;
+    float vCell = floor(vPos);
+    float2 vf = float2(frac(gp.x) - 0.5, frac(vPos) - 0.5);
+
+    float bandU = clamp(frac(colId * 0.07 + 0.1), 0.02, 0.96);
+    float sVal = sampleSpec(bandU);
+
+    float h = hash21(float2(colId, vCell));
+    float activeThresh = 0.58 - 0.20 * sVal - 0.10 * beat;
+    if (h > activeThresh) {
+        float d = length(vf * float2(1.4, 1.0));
+        float dotGlow = invstep(0.05, 0.35, d) * 0.7 + exp(-d * 7.5) * 0.85;
+        float isRed = (hash21(float2(colId * 3.1, vCell * 2.7)) > (0.91 - 0.05 * beat)) ? 1.0 : 0.0;
+        float3 nodeCol = lerp(float3(0.78, 0.90, 0.92), float3(1.0, 0.12, 0.16), isRed);
+        col += nodeCol * dotGlow * (0.45 + 0.85 * sVal + 0.45 * treble + 0.35 * sig);
+    }
+
+    float rowSeed = hash21(float2(19.7, rowId));
+    float hSpeed = (1.4 + 2.2 * rowSeed) * (glmod(rowId, 2.0) < 0.5 ? 1.0 : -1.0);
+    float hPos = gp.x + (uAudioTime * 1.2 + uTime * 0.8) * hSpeed + rowSeed * 35.0;
+    float hCell = floor(hPos);
+    float2 hf = float2(frac(hPos) - 0.5, frac(gp.y) - 0.5);
+    float hh = hash21(float2(hCell, rowId * 5.3));
+    if (hh > (0.64 - 0.18 * mid)) {
+        float d2 = length(hf * float2(1.0, 1.4));
+        float bitGlow = invstep(0.05, 0.32, d2) * 0.55 + exp(-d2 * 8.5) * 0.70;
+        col += float3(0.68, 0.82, 0.86) * bitGlow * (0.38 + 0.72 * mid + 0.40 * beat);
+    }
+
+    float gridLine = exp(-min(abs(frac(gp.x) - 0.5), abs(frac(gp.y) - 0.5)) * 28.0);
+    col += float3(0.04, 0.06, 0.07) * gridLine * (0.35 + 0.65 * bass);
+
+    col = col / (1.0 + col * 0.32);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 14: Beyond the Stars (Sweeping green-to-blue harmonic light harp)
+inline constexpr const char* kSceneBeyondStars = R"HLSL(
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uv = fragCoord / uRes;
+    float aspect = uRes.x / max(uRes.y, 1.0);
+    float2 p = (uv - 0.5) * float2(aspect, 1.0);
+
+    float bass = uAudio.x;
+    float mid = uAudio.y;
+    float treble = uAudio.z;
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+
+    float3 col = float3(0.0, 0.0, 0.0);
+
+    float3 harpCol = lerp(
+        lerp(float3(0.22, 0.96, 0.36), float3(0.08, 0.82, 0.88), smoothstep(0.05, 0.55, uv.x)),
+        float3(0.20, 0.44, 1.0),
+        smoothstep(0.50, 0.95, uv.x)
+    );
+
+    float numStrands = 44.0;
+    float xGrid = uv.x * numStrands;
+    float baseS = floor(xGrid);
+
+    for (int ds = -1; ds <= 1; ++ds) {
+        float sid = baseS + (float)ds;
+        if (sid < 0.0 || sid >= numStrands) continue;
+        float u0 = sid / (numStrands - 1.0);
+        float dx = (uv.x - u0) * aspect;
+
+        float sVal = sampleSpec(clamp(u0 * 0.94, 0.02, 0.96));
+        float wVal = sampleWave(u0);
+
+        float t = uAudioTime * 0.85 + uTime * 0.45;
+        float yTop = 0.24 + 0.16 * sin(u0 * 9.0 + t) + 0.12 * sVal + 0.06 * beat;
+        float yBot = -0.22 + 0.14 * cos(u0 * 7.0 - t * 0.8) + 0.10 * wVal * sig - 0.08 * bass;
+        float tilt = 0.12 * sin(u0 * 11.0 + t * 1.1) * (0.4 + 0.8 * mid);
+
+        float tY = clamp((p.y - yBot) / max(yTop - yBot, 0.05), 0.0, 1.0);
+        float xStrand = (tY - 0.5) * tilt;
+        float dLine = abs(dx - xStrand);
+
+        float inY = smoothstep(yBot - 0.05, yBot + 0.04, p.y) * invstep(yTop - 0.04, yTop + 0.05, p.y);
+        float crest = exp(-abs(p.y - lerp(yBot, yTop, 0.5 + 0.35 * sin(u0 * 6.0 - t))) * 8.0);
+
+        float lineGlow = (0.0022 / (dLine + 0.0020)) * inY;
+        col += harpCol * lineGlow * (0.28 + 0.72 * crest + 0.55 * sVal + 0.35 * treble) * 0.55;
+    }
+
+    col = col / (1.0 + col * 0.34);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 15: Turn Table (Twin tilted green glowing vinyl discs)
+inline constexpr const char* kSceneTurnTable = R"HLSL(
+float3 drawVinylDisc(float2 p, float2 center, float2 squash, float tiltAng, float spin,
+                     float bass, float mid, float treble, float beat, float specA, float specB) {
+    float2 q = rot2v(p - center, tiltAng) * squash;
+    float r = length(q);
+    float ang = safeAtan2(q.y, q.x);
+
+    float outerR = 0.235 + 0.015 * beat;
+    float innerHole = 0.018;
+    float inDisc = smoothstep(innerHole, innerHole + 0.008, r) * invstep(outerR - 0.006, outerR + 0.008, r);
+
+    float grooves = 0.55 + 0.45 * sin(r * 220.0);
+    float mainRing1 = exp(-pow((r - (0.145 + 0.01 * bass)) / 0.018, 2.0));
+    float mainRing2 = exp(-pow((r - (0.075 + 0.01 * mid)) / 0.014, 2.0));
+    float rimGlow = 0.0035 / (abs(r - outerR) + 0.0035);
+
+    float sweep = 0.45 + 0.55 * pow(max(0.5 + 0.5 * cos(ang * 2.0 - spin), 1e-4), 2.5);
+    float bandRing = sampleSpec(clamp(r / outerR, 0.02, 0.96));
+
+    float3 greenNeon = lerp(float3(0.08, 0.85, 0.38), float3(0.52, 1.0, 0.68), clamp(mainRing1 * 0.6 + treble * 0.3, 0.0, 1.0));
+    float3 c = greenNeon * inDisc * (0.28 + 0.55 * grooves * sweep + 0.65 * mainRing1 + 0.45 * mainRing2 + 0.55 * bandRing);
+    c += greenNeon * rimGlow * (0.35 + 0.55 * specA) * 0.35;
+    c += float3(0.35, 1.0, 0.55) * exp(-abs(r - innerHole) * 140.0) * (0.4 + 0.6 * specB);
+    return c;
+}
+
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uv = fragCoord / uRes;
+    float aspect = uRes.x / max(uRes.y, 1.0);
+    float2 p = (uv - 0.5) * float2(aspect, 1.0);
+
+    float bass = uAudio.x;
+    float mid = uAudio.y;
+    float treble = uAudio.z;
+    float beat = uAudio.w;
+
+    float3 col = float3(0.0, 0.0, 0.0);
+    float spin = uAudioTime * 2.2 + uTime * 1.4;
+    float tilt = 0.12 * sin(uTime * 0.35);
+
+    col += drawVinylDisc(p, float2(-0.14, 0.06), float2(1.18, 0.92), -0.30 + tilt, spin, bass, mid, treble, beat, bass, mid);
+    col += drawVinylDisc(p, float2( 0.19, 0.01), float2(2.15, 0.92), -0.18 + tilt, -spin * 0.85, bass, mid, treble, beat, mid, treble);
+
+    float2 armA = float2(-0.20, -0.16);
+    float2 armB = float2( 0.12, -0.24);
+    float2 pa = p - armA, ba = armB - armA;
+    float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+    float dArm = length(pa - ba * h);
+    col += float3(0.32, 0.95, 0.55) * (0.0022 / (dArm + 0.0020)) * (0.55 + 0.65 * beat);
+
+    col = col / (1.0 + col * 0.30);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 16: Disco Ball (Golden ray-traced mirror sphere + god rays)
+inline constexpr const char* kSceneDiscoBall = R"HLSL(
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uv = (fragCoord - 0.5 * uRes) / min(uRes.x, uRes.y);
+    float bass = uAudio.x;
+    float mid = uAudio.y;
+    float treble = uAudio.z;
+    float beat = uAudio.w;
+
+    float r = length(uv);
+    float ang = safeAtan2(uv.y, uv.x);
+
+    float rayRot = ang + uAudioTime * 0.25 + uTime * 0.12;
+    float beams = pow(max(0.5 + 0.5 * cos(rayRot * 14.0 + sin(uTime * 0.5)), 1e-4), 2.5) * 0.6
+                + pow(max(0.5 + 0.5 * cos(rayRot * 23.0 - uAudioTime * 0.6), 1e-4), 3.0) * 0.4;
+    float rayFalloff = exp(-r * (1.6 - 0.45 * bass));
+
+    float3 warmGold = float3(0.95, 0.64, 0.20);
+    float3 deepAmber = float3(0.45, 0.24, 0.08);
+    float3 col = lerp(deepAmber * 0.35, warmGold, beams) * rayFalloff * (0.45 + 0.65 * mid + 0.45 * beat);
+
+    float ballR = 0.24 + 0.014 * beat;
+    if (r < ballR) {
+        float2 q = uv / ballR;
+        float z = sqrt(max(1.0 - dot(q, q), 0.0));
+        float3 n = float3(q.x, q.y, z);
+
+        float phi = safeAtan2(n.z, n.x) + uAudioTime * 0.35 + uTime * 0.25;
+        float theta = acos(clamp(n.y, -1.0, 1.0));
+        float2 tileUv = float2(phi * 9.0 / 3.14159, theta * 14.0 / 3.14159);
+        float2 tid = floor(tileUv);
+        float2 tf = frac(tileUv) - 0.5;
+
+        float tileSeed = hash21(tid);
+        float tileEdge = invstep(0.40, 0.48, max(abs(tf.x), abs(tf.y)));
+        float3 facetN = normalize(n + float3((tileSeed - 0.5) * 0.22, (frac(tileSeed * 7.3) - 0.5) * 0.22, 0.0));
+
+        float3 lightDir = normalize(float3(0.15 * sin(uTime * 0.7), 0.35, 0.85));
+        float diff = max(dot(facetN, lightDir), 0.0);
+        float spec = pow(max(diff, 1e-4), 18.0 + 10.0 * tileSeed);
+
+        float glint = (tileSeed > (0.68 - 0.20 * treble - 0.15 * beat)) ? (0.5 + 0.5 * sin(uTime * 6.0 + tileSeed * 30.0)) : 0.0;
+        float3 mirrorCol = lerp(float3(0.22, 0.16, 0.10), float3(1.0, 0.86, 0.48), diff * 0.75) * tileEdge;
+        mirrorCol += float3(1.0, 0.96, 0.78) * (spec * 1.4 + glint * (0.45 + 0.75 * treble));
+
+        float fresnel = pow(1.0 - z, 2.5);
+        mirrorCol += float3(1.0, 0.78, 0.36) * fresnel * 0.55;
+
+        float edgeAA = invstep(ballR - 0.004, ballR, r);
+        col = lerp(col, mirrorCol, edgeAA);
+    }
+
+    col += float3(1.0, 0.85, 0.45) * exp(-length(uv - float2(0.0, 0.06)) * 8.0) * (0.28 + 0.45 * beat);
+    col = col / (1.0 + col * 0.35);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 17: Block Spectrum (Bottom-edge green LED block equalizer)
+inline constexpr const char* kSceneBlockSpectrum = R"HLSL(
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uv = fragCoord / uRes;
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+
+    float3 col = float3(0.0, 0.0, 0.0);
+
+    float cols = 64.0;
+    float rows = 36.0;
+    float2 gp = float2(uv.x * cols, uv.y * rows);
+    float colId = floor(gp.x);
+    float rowId = floor(gp.y);
+    float2 cf = abs(frac(gp) - 0.5);
+
+    float blockMask = invstep(0.32, 0.44, cf.x) * invstep(0.28, 0.42, cf.y);
+
+    float freqU = colId / (cols - 1.0);
+    float sVal = sampleSpec(clamp(freqU * 0.94, 0.01, 0.98));
+    float sSlow = sampleSpecSlow(clamp(freqU * 0.94, 0.01, 0.98));
+
+    float idleWave = (0.08 + 0.05 * sin(freqU * 10.0 - uTime * 2.0)) * (1.0 - sig);
+    float hInst = clamp(0.06 + 0.48 * sVal + 0.08 * beat * (1.0 - freqU * 0.5) + idleWave, 0.0, 0.92);
+    float hPeak = clamp(0.06 + 0.52 * sSlow + 0.08 * beat * (1.0 - freqU * 0.5) + idleWave, 0.0, 0.95);
+
+    float cellY = (rowId + 0.5) / rows;
+
+    if (cellY < hInst) {
+        float tRow = cellY / max(hInst, 0.05);
+        float3 greenCol = lerp(float3(0.05, 0.92, 0.14), float3(0.68, 1.0, 0.12), pow(max(tRow, 1e-4), 1.4));
+        col = greenCol * blockMask * (0.95 + 0.45 * sVal);
+    } else if (cellY < hPeak) {
+        float fade = 1.0 - (cellY - hInst) / max(hPeak - hInst, 0.02);
+        float3 trailCol = lerp(float3(0.22, 0.28, 0.04), float3(0.45, 0.62, 0.06), fade);
+        col = trailCol * blockMask * (0.35 + 0.55 * fade);
+    }
+
+    col = col / (1.0 + col * 0.25);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 18: Color Blocks (Multicolor rainbow LED block spectrum + peak caps)
+inline constexpr const char* kSceneColorBlocks = R"HLSL(
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uv = fragCoord / uRes;
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+
+    float3 col = float3(0.0, 0.0, 0.0);
+
+    float cols = 64.0;
+    float rows = 36.0;
+    float2 gp = float2(uv.x * cols, uv.y * rows);
+    float colId = floor(gp.x);
+    float rowId = floor(gp.y);
+    float2 cf = abs(frac(gp) - 0.5);
+
+    float blockMask = invstep(0.32, 0.44, cf.x) * invstep(0.28, 0.42, cf.y);
+
+    float freqU = colId / (cols - 1.0);
+    float sVal = sampleSpec(clamp(freqU * 0.94, 0.01, 0.98));
+    float sSlow = sampleSpecSlow(clamp(freqU * 0.94, 0.01, 0.98));
+
+    float idleWave = (0.08 + 0.05 * sin(freqU * 10.0 - uTime * 2.0)) * (1.0 - sig);
+    float hInst = clamp(0.06 + 0.50 * sVal + 0.08 * beat * (1.0 - freqU * 0.5) + idleWave, 0.0, 0.92);
+    float hPeak = clamp(0.06 + 0.54 * sSlow + 0.08 * beat * (1.0 - freqU * 0.5) + idleWave, 0.0, 0.95);
+
+    float cellY = (rowId + 0.5) / rows;
+    float rowStep = 1.0 / rows;
+
+    // Vibrant rainbow spectrum across columns + slight slow hue drift
+    float3 rainCol = palette(freqU * 0.88 + uTime * 0.03,
+                             float3(0.55, 0.52, 0.55),
+                             float3(0.45, 0.45, 0.45),
+                             float3(1.0, 1.0, 1.0),
+                             float3(0.00, 0.33, 0.67));
+
+    if (cellY < hInst) {
+        float tRow = cellY / max(hInst, 0.05);
+        float3 lit = lerp(rainCol * 0.85, lerp(rainCol, float3(1.0, 0.98, 1.0), 0.32), pow(max(tRow, 1e-4), 1.5));
+        col = lit * blockMask * (0.95 + 0.50 * sVal);
+    } else if (abs(cellY - hPeak) < rowStep * 0.65 && hPeak > hInst + rowStep * 0.5) {
+        // Crisp floating peak-hold LED block
+        col = lerp(rainCol, float3(1.0, 1.0, 1.0), 0.55) * blockMask * (0.55 + 0.45 * sig);
+    } else if (cellY < hPeak) {
+        float fade = 1.0 - (cellY - hInst) / max(hPeak - hInst, 0.02);
+        col = rainCol * blockMask * 0.25 * fade;
+    }
+
+    col = col / (1.0 + col * 0.24);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 19: Nebula Tunnel
+inline constexpr const char* kSceneNebulaTunnel = R"HLSL(
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uv = (fragCoord - 0.5 * uRes) / min(uRes.x, uRes.y);
+    float bass = uAudio.x;
+    float treble = uAudio.z;
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+
+    uv *= 1.0 - 0.14 * beat;
+    uv += 0.055 * float2(sin(uTime * 0.43), cos(uTime * 0.37)) * (0.35 + 0.65 * sig);
+
+    float r = length(uv);
+    float ang = safeAtan2(uv.y, uv.x);
+    float symAng = abs(glmod(ang + 3.1415926, 1.0471975) - 0.5235987) / 0.5235987;
+
+    float invR = 1.0 / (r + 0.06);
+    float z = invR * 0.65 + uAudioTime * 0.85;
+    float twist = ang + 0.35 * sin(z * 0.35 - uTime * 0.4) + 0.15 * bass * invR * 0.25;
+
+    float specAng = sampleSpec(symAng * 0.85);
+    float specRing = sampleSpec(frac(z * 0.12));
+    float specSlow = sampleSpecSlow(symAng * 0.85);
+
+    float ringWave = sin(z * 4.0 + specAng * 3.5);
+    float rings = smoothstep(0.55, 0.98, ringWave) * (0.35 + 1.1 * specRing);
+    float spokes = pow(max(abs(cos(twist * 6.0)), 1e-6), 8.0) * (0.2 + 1.2 * specAng);
+
+    float coreRadius = 0.20 + 0.14 * bass + 0.08 * beat;
+    float coreGlow = 0.018 / (abs(r - coreRadius * (0.85 + 0.35 * specSlow)) + 0.014);
+    float centerBloom = exp(-r * (3.2 - 1.2 * bass)) * (0.45 + 0.9 * beat);
+
+    float hueShift = uTime * 0.03 + uMeta.y * 0.35;
+    float3 colA = palette(z * 0.08 + hueShift,
+                          float3(0.45, 0.45, 0.55),
+                          float3(0.45, 0.42, 0.48),
+                          float3(1.0, 1.0, 1.0),
+                          float3(0.00, 0.33, 0.67));
+    float3 colB = palette(symAng * 0.5 + hueShift + 0.25,
+                          float3(0.5, 0.5, 0.5),
+                          float3(0.5, 0.5, 0.5),
+                          float3(1.0, 0.7, 0.4),
+                          float3(0.00, 0.15, 0.35));
+
+    float3 col = float3(0.014, 0.017, 0.030);
+    col += colA * rings * 0.55;
+    col += colB * spokes * 0.45;
+    col += lerp(colA, float3(0.85, 0.95, 1.0), 0.35) * coreGlow * 0.28;
+    col += colB * centerBloom * 0.55;
+
+    float2 starUv = float2(ang / 6.2831853 * 12.0, frac(z * 0.25) * 12.0);
+    float2 sid = floor(starUv);
+    float2 sf = frac(starUv) - 0.5;
+    float rnd = hash21(sid);
+    if (rnd > 0.86) {
+        float d = length(sf);
+        float twinkle = 0.4 + 0.6 * treble + 0.4 * sin(uTime * 3.0 + rnd * 40.0);
+        col += float3(0.7, 0.85, 1.0) * invstep(0.0, 0.18, d) * twinkle * 0.5;
+    }
+
+    col *= smoothstep(0.01, 0.12, r) * 0.85 + 0.15;
+    col *= 1.0 - 0.20 * dot(uv, uv);
+    col = col / (1.0 + col * 0.55);
+    return float4(pow(max(col, float3(1e-6, 1e-6, 1e-6)), float3(0.92, 0.92, 0.92)), 1.0);
+}
+)HLSL";
+
+// Scene 14: Plasma Ribbon
+inline constexpr const char* kScenePlasmaRibbon = R"HLSL(
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uv = fragCoord / uRes;
+    float aspect = uRes.x / max(uRes.y, 1.0);
+    float2 p = (uv - 0.5) * float2(aspect, 1.0);
+
+    float bass = uAudio.x;
+    float mid = uAudio.y;
+    float treble = uAudio.z;
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+
+    float3 col = float3(0.012, 0.014, 0.025);
+    col += float3(0.05, 0.03, 0.10) * exp(-length(p) * 1.8) * (0.5 + 0.8 * bass);
+
+    float sp = sampleSpec(uv.x * 0.85);
+    float wBase = sampleWave(uv.x);
+    for (int i = 0; i < 4; ++i) {
+        float fi = (float)i;
+        float phase = uAudioTime * (0.55 + fi * 0.22) + fi * 1.4;
+        float w = wBase * cos(fi * 0.35 + p.x * 0.8) + 0.12 * sin(p.x * 4.0 + phase);
+        float yOff = 0.06 * sin(p.x * (2.6 + fi * 0.8) + phase) * (0.4 + 0.9 * mid)
+                   + w * (0.16 + 0.10 * bass) * (1.0 - fi * 0.14)
+                   + 0.025 * sin(p.x * 8.0 - uTime * 2.0 + fi) * (0.3 + sp);
+
+        float dist = abs(p.y - yOff);
+        float thickness = 0.0040 + 0.0030 * beat;
+        float glow = thickness / (dist + thickness);
+        glow = glow * sqrt(max(glow, 1e-4));
+
+        float3 rCol = palette(fi * 0.22 + uTime * 0.05 + uv.x * 0.25,
+                              float3(0.50, 0.50, 0.58),
+                              float3(0.45, 0.42, 0.45),
+                              float3(1.0, 1.0, 1.0),
+                              float3(0.00, 0.28, 0.62));
+        col += rCol * glow * (0.72 + 0.65 * sig) * (1.0 - fi * 0.10);
+    }
+
+    float r = length(p);
+    float ang = safeAtan2(p.y, p.x);
+    float uAng = abs(ang) / 3.1415926;
+    float sRad = sampleSpec(uAng * 0.92);
+    float wRad = sampleWave(frac(uAng + uTime * 0.05));
+    float ringR = 0.26 + 0.07 * bass + 0.08 * sRad + 0.03 * wRad * sig;
+    float ringGlow = 0.0065 / (abs(r - ringR) + 0.0055);
+    float3 ringCol = palette(uAng * 0.5 + uTime * 0.08,
+                             float3(0.55, 0.60, 0.70),
+                             float3(0.45, 0.40, 0.40),
+                             float3(1.0, 1.0, 1.0),
+                             float3(0.10, 0.35, 0.65));
+    col += ringCol * pow(max(ringGlow, 1e-6), 1.25) * (0.65 + 0.85 * treble + 0.55 * beat);
+
+    col *= 1.0 - 0.18 * dot(p, p);
+    col = col / (1.0 + col * 0.50);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 8: Kaleido Mandala
+inline constexpr const char* kSceneKaleidoMandala = R"HLSL(
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uv = (fragCoord - 0.5 * uRes) / min(uRes.x, uRes.y);
+    float bass = uAudio.x;
+    float mid = uAudio.y;
+    float treble = uAudio.z;
+    float beat = uAudio.w;
+
+    uv = rot2v(uv, uAudioTime * 0.18 + 0.08 * sin(uTime * 0.3));
+    float baseR = length(uv);
+    uv *= 1.0 - 0.12 * beat;
+
+    float2 p = uv;
+    float3 acc = float3(0.0, 0.0, 0.0);
+    float kSym = 6.0;
+
+    for (int i = 0; i < 4; ++i) {
+        float fi = (float)i;
+        float a = safeAtan2(p.y, p.x);
+        float r = length(p);
+        float sector = 6.2831853 / kSym;
+        a = abs(glmod(a + sector * 0.5, sector) - sector * 0.5);
+        p = float2(cos(a), sin(a)) * r;
+
+        p = frac(p * (1.42 + 0.12 * bass) + 0.5) - 0.5;
+        p = rot2v(p, 0.35 * sin(uAudioTime * 0.4 + fi) + 0.25 * mid);
+
+        float d = abs(length(p) - 0.24 - 0.10 * sampleSpec(fi * 0.22 + 0.08));
+        d = sin(d * 10.0 - uAudioTime * 1.8) / 10.0;
+        d = abs(d);
+        float glow = pow(max(0.016 / (d + 0.012), 1e-6), 1.25);
+
+        float3 c = palette(baseR * 0.65 + fi * 0.22 + uTime * 0.04,
+                           float3(0.50, 0.48, 0.58),
+                           float3(0.45, 0.42, 0.45),
+                           float3(1.0, 1.0, 1.0),
+                           float3(0.05, 0.30, 0.60));
+        acc += c * glow * (0.42 + 0.55 * (i == 0 ? bass : (i == 1 ? mid : treble)));
+    }
+
+    float3 col = float3(0.014, 0.014, 0.026) + acc * 0.62;
+    col *= 1.0 - 0.24 * dot(uv, uv);
+    col = col / (1.0 + col * 0.60);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 22: Aurora Drift
+inline constexpr const char* kSceneAuroraDrift = R"HLSL(
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uv = fragCoord / uRes;
+    float aspect = uRes.x / max(uRes.y, 1.0);
+    float2 p = (uv - 0.5) * float2(aspect, 1.0);
+
+    float bass = uAudio.x;
+    float mid = uAudio.y;
+    float treble = uAudio.z;
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+
+    float3 col = lerp(float3(0.008, 0.012, 0.026), float3(0.018, 0.024, 0.052), clamp(1.0 - uv.y, 0.0, 1.0));
+
+    float2 sg = p * 30.0 + float2(uTime * 0.03, 0.0);
+    float2 sid = floor(sg);
+    float2 sf = frac(sg) - 0.5;
+    float h = hash21(sid);
+    if (h > 0.935) {
+        float tw = 0.35 + 0.65 * (0.5 + 0.5 * sin(uTime * 1.6 + h * 40.0)) + 0.45 * treble;
+        col += float3(0.75, 0.88, 1.0) * invstep(0.0, 0.14, length(sf)) * tw * 0.55;
+    }
+
+    float wBase = sampleWave(uv.x) * 0.035 * sig;
+    for (int i = 0; i < 4; ++i) {
+        float fi = (float)i;
+        float t = uTime * (0.14 + fi * 0.04) + uAudioTime * 0.12;
+        float sp = sampleSpec(clamp(uv.x * 0.7 + fi * 0.08, 0.02, 0.95));
+
+        float curve = 0.14 * sin(p.x * (1.8 + fi * 0.5) + t + fi * 1.7)
+                    + 0.06 * cos(p.x * 3.7 - t * 1.3)
+                    + (fi - 1.5) * 0.11 + wBase;
+        float dy = p.y - curve;
+        float curtain = exp(-abs(dy) * (6.5 - 2.0 * bass)) * smoothstep(-0.35, 0.25, dy);
+        float shimmer = 0.65 + 0.35 * sin(p.x * 14.0 + uTime * 0.9 + fi * 2.0);
+
+        float3 aCol = palette(fi * 0.24 + p.x * 0.15 + uTime * 0.02,
+                              float3(0.28, 0.52, 0.58),
+                              float3(0.28, 0.35, 0.42),
+                              float3(1.0, 1.0, 1.0),
+                              float3(0.15, 0.35, 0.55));
+        col += aCol * curtain * shimmer * (0.45 + 0.85 * sp + 0.30 * mid + 0.25 * beat);
+    }
+
+    col += float3(0.09, 0.19, 0.30) * exp(-abs(uv.y - 0.12) * 4.5) * (0.45 + 0.60 * bass);
+    col = col / (1.0 + col * 0.40);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 23: Basic Visualizer (Shadertoy lsdGR8 by chronos)
+inline constexpr const char* kSceneBasicVisualizer = R"HLSL(
+float3 B2_spline(float3 x) {
+    float3 t = 3.0 * x;
+    float3 b0 = step(0.0, t)       * step(0.0, 1.0 - t);
+    float3 b1 = step(0.0, t - 1.0) * step(0.0, 2.0 - t);
+    float3 b2 = step(0.0, t - 2.0) * step(0.0, 3.0 - t);
+    float3 t2 = t * t;
+    float3 tm3 = 3.0 - t;
+    return 0.5 * (b0 * t2 + b1 * (-2.0 * t2 + 6.0 * t - 3.0) + b2 * (tm3 * tm3));
+}
+
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uv = fragCoord / uRes;
+    float aspect = uRes.x / max(uRes.y, 1.0);
+    float2 centered = 2.0 * uv - 1.0;
+    centered.x *= aspect;
+
+    float bass = uAudio.x;
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+
+    float dist2 = dot(centered, centered);
+    float clamped_dist = smoothstep(0.0, 1.0, dist2);
+    float arclength = abs(safeAtan2(centered.y, centered.x) / 6.2831853) + 0.01;
+
+    float t = uTime / 100.0;
+    float polychrome = 0.5 * (1.0 + sin(t * 10.0));
+    float3 spline_args = frac(polychrome * uv.x - t + float3(0.0, -1.0 / 3.0, -2.0 / 3.0));
+    float3 spline = B2_spline(spline_args);
+
+    float f = abs(centered.y);
+    float3 base_color = float3(1.0, 1.0, 1.0) - f * spline;
+    float3 bc = max(base_color, 1e-4);
+    float3 flame_color = bc * bc * bc;
+    float3 disc_color  = 0.24 * base_color;
+    float3 wave_color  = 0.16 * base_color;
+    float3 flash_color = 0.08 * base_color;
+
+    float sample1 = sampleSpec(clamp(abs(uv.x - 0.5) + 0.01, 0.01, 0.98)) * (0.78 + 0.42 * sig + 0.25 * beat)
+                  + 0.12 * (0.5 + 0.5 * sin(abs(uv.x - 0.5) * 12.0 - uTime * 2.0)) * (1.0 - sig);
+    float sample2 = clamp(0.5 + 0.45 * sampleWave(clamped_dist) * (0.4 + 0.7 * sig) + 0.20 * beat + 0.15 * bass, 0.0, 1.0);
+    float sample3 = clamp(0.5 + 0.45 * sampleWave(arclength) * (0.4 + 0.7 * sig) + 0.18 * beat, 0.0, 1.0);
+
+    float disp_dist = smoothstep(-0.2, -0.1, sample3 - dist2);
+    disp_dist *= (1.0 - disp_dist);
+
+    float3 col = float3(0.0, 0.0, 0.0);
+    float v = abs(uv.y - 0.5);
+    col += flame_color * smoothstep(v, max(v * 8.0, v + 0.001), sample1);
+    col += disc_color  * smoothstep(0.5, 1.0, sample2) * (1.0 - clamped_dist);
+    col += flash_color * smoothstep(0.5, 1.0, sample3) * clamped_dist;
+    col += wave_color  * disp_dist;
+
+    col = pow(max(col, 1e-5), float3(0.4545, 0.4545, 0.4545));
+    col = col / (1.0 + col * 0.22);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 24: Retro Waves (Shadertoy XsGBzK by xdaimon)
+inline constexpr const char* kSceneRetroWaves = R"HLSL(
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 p = fragCoord / uRes;
+    float aspect = uRes.x / max(uRes.y, 1.0);
+
+    float bass = uAudio.x;
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+
+    float freq = 33.0;
+    float bezel = 0.7;
+    float skew = 0.5;
+
+    float2 uv = float2(p.x * aspect, p.y);
+
+    // Subtle dark CRT phosphor background mesh
+    float2 pp = frac(uv * sqrt(max(uRes.y, 100.0) * 14.0));
+    float mesh_bezel = 0.4 - 0.08 * smoothstep(500.0, 900.0, uRes.y);
+    float3 bgmesh = 1.4 * float3(0.05, 0.086, 0.04) * step(mesh_bezel, pp.x) * step(mesh_bezel, pp.y);
+
+    // Skewed parallelogram lattice
+    uv = float2(uv.x - skew * uv.y, uv.y);
+    float2 lattice = floor(uv * freq) / freq;
+    lattice.x += floor(skew * uv.y * freq) / freq;
+
+    uv = frac(uv * freq);
+    float grid = step(bezel, 1.0 - abs(uv.x - 0.5));
+    grid *= step(bezel, 1.0 - abs(uv.y - 0.5));
+
+    lattice.x = clamp(lattice.x / aspect, 0.004, 0.996);
+
+    // Single-pass waveform + phosphor trail ghosts at lattice point
+    float w0 = 0.5 + 0.25 * sampleWave(lattice.x) * (0.45 + 0.65 * sig)
+             + 0.08 * sin(lattice.x * 11.0 - uTime * 3.5) * (0.35 + 0.65 * beat);
+    float d0 = abs(lattice.y - w0);
+
+    float w1 = 0.5 + 0.20 * sampleWave(clamp(lattice.x * 0.94 + 0.03, 0.005, 0.995)) * (0.45 + 0.65 * sig)
+             + 0.05 * cos(lattice.x * 8.5 + uAudioTime * 2.2);
+    float d1 = abs(lattice.y - w1);
+
+    float sBand = sampleSpec(clamp(abs(lattice.x * 2.0 - 1.0) * 0.90, 0.01, 0.96));
+    float d2 = abs(lattice.y - (0.5 + (sBand - 0.35) * 0.42 * sin(lattice.x * 15.0 - uAudioTime * 2.4)));
+
+    float x = clamp(0.00060 / max(d0 * d0, 1e-4), 0.0, 1.45)
+            + 0.55 * clamp(0.00045 / max(d1 * d1, 1e-4), 0.0, 1.0)
+            + 0.38 * clamp(0.00050 / max(d2 * d2, 1e-4), 0.0, 0.9) * (0.35 + 0.75 * bass);
+    x = clamp(x, 0.0, 1.5);
+
+    float3 pink = 1.4 * float3(255.0 / 256.0, 20.0 / 256.0, 144.0 / 256.0);
+    float3 blue = float3(0.0, 204.0 / 256.0, 1.0);
+    float3 c = lerp(lerp(float3(0.0, 0.0, 0.0), blue, smoothstep(0.0, 0.3, 0.8 * x)), pink, clamp(0.7 * x, 0.0, 1.0));
+    c *= grid * 1.85;
+    c = lerp(bgmesh, c, smoothstep(0.05, 1.0, length(c)));
+
+    // Retro TV vignette + mild scan grain
+    c *= pow(max(16.0 * p.x * p.y * (1.0 - p.x) * (1.0 - p.y), 1e-5), 0.35);
+    c *= 1.0 - 0.16 * sqrt(max(hash21(floor(fragCoord * 0.5) + floor(uTime * 24.0)), 1e-5));
+    c = c / (1.0 + c * 0.20);
+    return float4(c, 1.0);
+}
+)HLSL";
+
+// Scene 25: Pulse Waves (Shadertoy 4tS3W3 by uNiversal)
+inline constexpr const char* kScenePulseWaves = R"HLSL(
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uvTrue = fragCoord / uRes;
+    float2 uv = -1.0 + 2.0 * uvTrue;
+
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+    float3 col = float3(0.0, 0.0, 0.0);
+
+    float rawWave = sampleWave(uvTrue.x) * 0.5 * (0.45 + 0.65 * sig);
+    for (int ii = 0; ii < 5; ++ii) {
+        float i = (float)ii;
+        uv.y += 0.3 * sin(uv.y + i - 5.0);
+
+        float fc = i * 20.0 + 4.0;
+        float weight = sampleSpec(clamp(fc / 512.0, 0.01, 0.96));
+
+        float amp = rawWave + 0.14 * sin(uvTrue.x * 11.0 + uTime * 2.0 + i) * (1.0 - sig);
+        float Y = uv.y + (0.28 + 1.25 * weight + 0.32 * beat) * amp;
+
+        float pulse = 0.6 * abs(glmod(uvTrue.x + i / 4.3 + uTime * 0.65 + uAudioTime * 0.35, 2.0) - 1.0);
+        float lineIntensity = 0.5 + pulse * pulse;
+        float glowWidth = lineIntensity / max(150.0 * abs(Y), 0.12);
+
+        col += float3(glowWidth * (1.5 + sin(uTime * 0.13)),
+                      glowWidth * (1.5 - sin(uTime * 0.23)),
+                      glowWidth * (1.5 - cos(uTime * 0.19)));
+    }
+
+    col = col / (1.0 + col * 0.28);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 26: Chroma Beats (Shadertoy lsffWX by StanRee)
+inline constexpr const char* kSceneChromaBeats = R"HLSL(
+float3 hueToRGB(float h) {
+    float3 K = float3(1.0, 2.0 / 3.0, 1.0 / 3.0);
+    float3 p = abs(frac(h + K) * 6.0 - 3.0);
+    return clamp(p - 1.0, 0.0, 1.0);
+}
+
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uv = fragCoord / uRes;
+
+    float bass = uAudio.x;
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+
+    float3 hueCol = hueToRGB(uv.x * 0.92 + uTime * 0.015);
+
+    // Resolution-independent crisp vertical rainbow pinstripe bars (~84 bars across width)
+    float stripe = invstep(0.26, 0.42, abs(frac(uv.x * 84.0) - 0.5));
+
+    float arch = abs(uv.x - 0.5) + 0.9;
+    float freqU = clamp(uv.x * 0.72 + 0.05, 0.01, 0.96);
+    float idle = (0.14 + 0.06 * sin(uv.x * 11.0 - uTime * 2.0)) * (1.0 - sig);
+    float fInst = sampleSpec(freqU) * (0.72 + 0.45 * sig + 0.22 * beat) + idle;
+    float fSlow = sampleSpecSlow(freqU) * (0.72 + 0.45 * sig + 0.22 * beat) + idle;
+
+    float archY = uv.y * arch;
+    float inBar = invstep(fInst - 0.012, fInst + 0.005, archY);
+
+    // Soft blurred spectrum halo (f2 average)
+    float fBlur = 0.0;
+    for (int k = -4; k <= 4; ++k) {
+        float uC = clamp(freqU + (float)k * 0.028, 0.01, 0.96);
+        fBlur += sampleSpec(uC) * (0.72 + 0.45 * sig + 0.20 * beat) + idle;
+    }
+    fBlur /= 9.0;
+
+    float3 rade = hueCol * clamp(fBlur - archY + 0.06, 0.0, 1.0) * 0.75;
+    float3 invh = clamp((hueCol * uv.y - 0.42) * 0.75, 0.0, 1.0) * stripe;
+
+    // Rising wispy chroma smoke trail between live peak and held slow peak
+    float trailMask = smoothstep(fInst - 0.03, fInst + 0.02, archY) * invstep(fSlow + 0.02, fSlow + 0.14, archY);
+    float wisp = fbm(float2(uv.x * 6.0, uv.y * 2.5 - uTime * 0.45));
+    float3 trail = hueCol * trailMask * wisp * (0.55 + 0.55 * bass) * (0.35 + 0.65 * stripe);
+
+    float3 bars = hueCol * stripe * inBar * (1.05 + 0.40 * uv.y);
+    float3 glow = hueCol * stripe * uv.y * 0.22 * (0.4 + 0.6 * fInst);
+
+    float3 col = bars + glow + rade + invh + trail;
+    col = col / (1.0 + col * 0.30);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 27: Audiosurf III (Shadertoy MsBXRK by 4rknova)
+inline constexpr const char* kSceneAudiosurfIII = R"HLSL(
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uv = fragCoord / uRes * 2.0 - 1.0;
+    float aspect = uRes.x / max(uRes.y, 1.0);
+
+    float bass = uAudio.x;
+    float mid = uAudio.y;
+    float treble = uAudio.z;
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+
+    // Mirrored polar coordinates
+    float x = safeAtan2(-uv.x, -uv.y) / 3.14159265;
+    x = (x < 0.0) ? (1.0 + x) : (1.0 - x);
+
+    float spec = sampleSpec(clamp(x * 0.85 + 0.02, 0.01, 0.97));
+    float s = spec * (0.19 + 0.11 * beat) * (0.55 + 0.55 * sig)
+            + 0.028 * sin(x * 16.0 - uTime * 2.4) * (1.0 - sig)
+            + 0.025 * bass;
+
+    float2 cv = uv * float2(aspect, 1.0);
+    float ds = length(cv);
+
+    // Optical Aura eclipse/corona equation (singularity-free identity across sr = 0)
+    float sr = (ds - s) / 0.50;
+    float sq = sqrt(abs(1.0 - sr));
+    float ratio = (sr < 1.0) ? (1.0 / (1.0 + sq)) : ((1.0 - sq) / sr);
+    float cl = clamp(ratio + 0.10, 0.0, 2.2);
+
+    float3 auraTint = float3(
+        0.18 + 0.82 * abs(cos(uTime * 0.42)),
+        0.48 + 0.46 * uv.x * uv.y,
+        max(ds - uv.y * 0.72, 0.16)
+    );
+
+    float3 col = cl * auraTint * (0.85 + 0.65 * mid + 0.40 * treble + 0.35 * beat);
+    float grain = (hash21(floor(fragCoord * 0.5) + floor(uTime * 28.0)) - 0.5) * 0.032;
+    col = col / (1.0 + col * 0.32) + grain;
+    col = max(col, 0.0);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 28: Circular Dots (Shadertoy ldKSDh by skyrising / vochsel)
+inline constexpr const char* kSceneCircularDots = R"HLSL(
+float3 hsv2rgbDots(float3 c) {
+    float3 K = float3(1.0, 2.0 / 3.0, 1.0 / 3.0);
+    float3 p = abs(frac(c.xxx + K) * 6.0 - 3.0);
+    return c.z * lerp(K.xxx, clamp(p - 1.0, 0.0, 1.0), c.y);
+}
+
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uv = (fragCoord - 0.5 * uRes) / (0.5 * max(uRes.y, 1.0));
+
+    float bass = uAudio.x;
+    float mid = uAudio.y;
+    float treble = uAudio.z;
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+
+    float rPix = length(uv);
+    float pAng = glmod(safeAtan2(uv.x, uv.y) - uAudioTime * 0.14 - uTime * 0.08, 6.2831853);
+
+    float cRad = 0.72 + 0.03 * beat;
+    float numDots = 80.0;
+    float sector = 6.2831853 / numDots;
+
+    // Dark charcoal canvas + soft center spectral ripple aura
+    float3 bg = float3(0.085, 0.090, 0.105);
+    float bgSpec = sampleSpec(clamp(pAng / 6.2831853 * 0.90 + 0.02, 0.01, 0.97));
+    float aura = exp(-abs(rPix - cRad) * 6.5) * (0.20 + 0.65 * bgSpec + 0.35 * beat);
+    bg += hsv2rgbDots(float3(frac(pAng / 6.2831853 - uTime * 0.05), 0.55, 0.22)) * aura;
+
+    float3 col = bg;
+    if (abs(rPix - cRad) < 0.14) {
+        int baseK = (int)floor(pAng / sector + 0.5);
+
+        // Evaluate nearest 3 dots around angle for crisp AA with minimal GPU cost
+        for (int dk = -1; dk <= 1; ++dk) {
+            uint ki = (uint)(baseK + dk + 80) % 80u;
+            float fi = (float)ki;
+            float ang = fi * sector + uAudioTime * 0.14 + uTime * 0.08;
+            float2 dPos = float2(sin(ang), cos(ang)) * cRad;
+
+            float tNorm = fi / numDots;
+            float symU = abs(tNorm * 2.0 - 1.0);
+            float sVal = sampleSpec(clamp(symU * 0.92 + 0.02, 0.01, 0.97));
+            float sSlow = sampleSpecSlow(clamp(symU * 0.92 + 0.02, 0.01, 0.97));
+            float idle = (0.20 + 0.16 * sin(fi * 0.45 - uTime * 2.4)) * (1.0 - sig);
+            float lvl = sVal * (0.75 + 0.55 * sig) + sSlow * 0.25 + idle;
+
+            float taper = 0.55 + 0.45 * (0.5 + 0.5 * cos(tNorm * 6.2831853 - uTime * 0.7));
+            float rad = (0.011 + (lvl * sqrt(max(lvl, 1e-4))) * 0.036 + 0.004 * beat) * taper;
+
+            float d = length(uv - dPos);
+            float dotMask = invstep(rad - 0.006, rad + 0.004, d);
+            float halo = exp(-d / max(rad, 0.01) * 1.45) * 0.30 * (0.5 + lvl);
+
+            float3 dCol = hsv2rgbDots(float3(frac(tNorm * 0.90 + sSlow * 0.28 + uTime * 0.03), 0.58, 0.94));
+            dCol *= (0.85 + 0.40 * treble + 0.25 * mid);
+            col = lerp(col + dCol * halo, dCol, dotMask);
+        }
+    }
+
+    float grain = (hash21(floor(fragCoord * 0.5) + floor(uTime * 24.0)) - 0.5) * 0.028;
+    col = clamp(col + grain, 0.0, 1.5);
+    col += float3(0.06, 0.07, 0.10) * exp(-rPix * 2.4) * (0.25 + 0.45 * bass);
+    col = col / (1.0 + col * 0.22);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 29: Spectrum Wheel (Shadertoy wsjXzD by quaternion)
+inline constexpr const char* kSceneSpectrumWheel = R"HLSL(
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uv = fragCoord / uRes;
+    float minDim = max(min(uRes.x, uRes.y), 1.0);
+    float2 p = (fragCoord - 0.5 * uRes) / minDim;
+
+    float bass = uAudio.x;
+    float mid = uAudio.y;
+    float treble = uAudio.z;
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+
+    float3 innerCol = float3(0.0, 168.0 / 255.0, 181.0 / 255.0);
+    float3 outerCol = float3(119.0 / 255.0, 72.0 / 255.0, 152.0 / 255.0);
+    float3 highsCol = float3(243.0 / 255.0, 174.0 / 255.0, 75.0 / 255.0);
+    float3 lowsCol  = float3(222.0 / 255.0, 67.0 / 255.0, 131.0 / 255.0);
+
+    float r = length(p);
+    float ang = safeAtan2(p.y, p.x);
+    float angDeg = ang * (180.0 / 3.14159265) + 180.0;
+
+    float3 col = float3(0.010, 0.012, 0.022);
+
+    // Outer pulsing violet ring
+    float ringDist = 0.37 + 0.065 * bass + 0.025 * beat;
+    float ringWidth = 0.024;
+    float ringDelta = abs(ringDist - r);
+    float outerWave = 0.45 + 0.55 * sin(ang * 3.0 + uAudioTime * 1.4 + uTime * 0.8);
+    float outerMask = invstep(ringWidth * 0.25, ringWidth, ringDelta);
+    float outerHalo = exp(-ringDelta * 36.0) * 0.55;
+    col += outerCol * (outerMask * outerWave * 1.25 + outerHalo) * (0.75 + 0.55 * mid + 0.40 * beat);
+
+    // Inner segmented cyan circular spectrum bars (120 segments every 3 degrees)
+    float innerEnd = ringDist - ringWidth * 0.55;
+    float symAng = abs(frac(angDeg / 360.0) * 2.0 - 1.0);
+    float specVal = sampleSpec(clamp(symAng * 0.90 + 0.02, 0.01, 0.97)) * (0.75 + 0.45 * sig)
+                  + 0.16 * (0.5 + 0.5 * sin(angDeg * 0.12 - uTime * 2.5)) * (1.0 - sig);
+
+    float pulseA = (sin(ang * 3.0 + uTime * 1.1 + uAudioTime * 0.7) * 0.5 + 0.5) * 0.16;
+    float pulseB = (cos(ang * 6.0 - uTime * 1.5 - uAudioTime * 0.9) * 0.5 + 0.5) * 0.16;
+    float reach = clamp(0.10 + specVal * 0.58 + pulseA + pulseB, 0.08, 0.86);
+    float innerStart = innerEnd * (1.0 - reach);
+
+    float prog = clamp((r - innerStart) / max(innerEnd - innerStart, 0.02), 0.0, 1.0);
+    float inBar = smoothstep(innerStart - 0.004, innerStart + 0.004, r) * invstep(innerEnd - 0.004, innerEnd + 0.004, r);
+
+    // 3-degree segments with 1-degree crisp gaps
+    float segFrac = glmod(angDeg, 3.0);
+    float segMask = smoothstep(0.65, 1.10, segFrac) * invstep(2.65, 2.95, segFrac);
+    col += innerCol * inBar * segMask * (0.28 + 0.95 * prog) * (0.85 + 0.45 * sig + 0.30 * beat);
+
+    // Corner bass (pink) & treble (amber) ambient blooms
+    float dTopRight = length(fragCoord - uRes) / minDim;
+    float dTopLeft  = length(fragCoord - float2(0.0, uRes.y)) / minDim;
+    col += highsCol * max(1.0 - dTopRight, 0.0) * (0.18 + 0.55 * treble + 0.25 * beat);
+    col += lowsCol  * max(1.0 - dTopLeft,  0.0) * (0.22 + 0.65 * bass + 0.25 * beat);
+
+    // Subtle bottom spectrum floor shimmer
+    float baseBar = sampleSpec(clamp(uv.x * 0.92 + 0.02, 0.01, 0.97));
+    col += lowsCol * exp(-uv.y * 8.0) * (0.15 + 0.65 * baseBar) * 0.45;
+
+    col = col / (1.0 + col * 0.25);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 30: Polyrhythm (Shadertoy XXjXzz by Dev1ati0n)
+inline constexpr const char* kScenePolyrhythm = R"HLSL(
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float constraint = max(min(uRes.x, uRes.y), 1.0);
+    float2 uv = (fragCoord - 0.5 * uRes) / constraint;
+
+    float bass = uAudio.x;
+    float treble = uAudio.z;
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+
+    float dist = length(uv);
+    float ang = safeAtan2(uv.x, uv.y); // 0 at top center, clockwise positive
+
+    float tPoly = uTime * 0.90 + uAudioTime * 0.55 + 14.0;
+    float3 col = float3(0.055, 0.058, 0.072);
+    col -= 0.018 * dist * dist * dist;
+    col -= 0.002 * hash21(floor(fragCoord));
+
+    // Pentatonic 5-color cycle: coral, gold, mint, cyan, violet
+    float ringF = floor(dist * 55.0 - 5.0 + 0.5);
+    if (ringF > -0.5 && ringF < 20.5) {
+        uint note = (uint)ringF % 5u;
+        float3 pCol = (note == 0u) ? float3(1.00, 0.42, 0.42)
+                    : ((note == 1u) ? float3(0.93, 0.72, 0.00)
+                    : ((note == 2u) ? float3(0.00, 0.92, 0.63)
+                    : ((note == 3u) ? float3(0.00, 0.80, 1.00)
+                                    : float3(0.90, 0.53, 1.00))));
+
+        float center = ringF * 0.0181818 + 0.09090909;
+        float phaseFrac = frac(0.0031 * tPoly * (332.0 + ringF));
+        float cyc = phaseFrac * 6.2831853 + ang;
+        cyc = glmod(cyc, 6.2831853);
+
+        if (cyc < 1.0 / max(dist * constraint, 1.0)) {
+            cyc = cyc * (1.0 - dist * constraint) + 1.0;
+        } else {
+            cyc *= (center + 0.5);
+        }
+        cyc = clamp(cyc, 0.0, 1.0);
+
+        float specBoost = sampleSpec(clamp(ringF / 20.0 * 0.88 + 0.04, 0.01, 0.96));
+        float3 head = pCol * (1.05 + 0.55 * specBoost * sig + 0.35 * beat);
+        float3 ringBg = float3(0.032, 0.035, 0.046);
+        float3 ringCol = lerp(head, ringBg, cyc);
+
+        float off = abs(dist - center);
+        float ringAlpha = invstep(0.0045, 0.0080, off);
+        col = lerp(col, ringCol, ringAlpha);
+        // Subtle bloom halo around active orbital heads
+        col += pCol * exp(-off * 140.0) * (1.0 - cyc) * (0.28 + 0.45 * beat + 0.30 * treble);
+
+        // White top-axis polyrhythm chime beams when rings cross ang = 0
+        float flashSum = 0.0;
+        for (int k = 0; k < 21; ++k) {
+            float fk = (float)k;
+            if (fk < ringF) continue;
+            float fCyc = frac(0.0031 * tPoly * (332.0 + fk)) * 6.2831853 + ang;
+            fCyc = glmod(fCyc + 3.14159265, 6.2831853) - 3.14159265;
+            float beamDist = abs(fCyc * dist) * 10.0;
+            if (beamDist < 0.95) {
+                float beam = 1.0 - beamDist;
+                float b2 = beam * beam;
+                float b4 = b2 * b2;
+                float b8 = b4 * b4;
+                float beamPow = b8 * b8;
+                beamPow *= clamp((dist - 0.083) * 200.0, 0.0, 1.0);
+                if (fk == ringF) beamPow *= clamp((center - dist + 0.008) * 100.0, 0.0, 1.0);
+                flashSum += beamPow;
+            }
+        }
+        col += float3(0.95, 0.97, 1.0) * flashSum * (0.28 + 0.35 * bass + 0.25 * beat);
+    }
+
+    // Center soft core dot
+    col += float3(0.22, 0.24, 0.32) * exp(-dist * 18.0) * (0.35 + 0.65 * beat);
+    col = col / (1.0 + col * 0.22);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+inline constexpr SceneDef kScenes[] = {
+    { "Glow Cubes",       "Radial Glowing Wireframe Cube Wheel", kSceneGlowCubes },
+    { "Monster Spectrum", "Wide Pink Mirrored EQ & Space Bokeh", kSceneMonsterSpectrum },
+    { "Top & Bottom",     "Mirrored Vertical Neon Light Pillars",kSceneTopAndBottom },
+    { "Ring of Fire",     "Volumetric Blackbody Fire Ring",      kSceneRingOfFire },
+    { "PlaneState",       "Swirling Electropaint 5-Petal Helix", kScenePlaneState },
+    { "Starburst",        "Volumetric Cyan Radial Light Rays",   kSceneStarburst },
+    { "LineBounce",       "Bouncing Neon Laser Polyline",        kSceneLineBounce },
+    { "Spider's Web",     "Crisscrossing 3D Neon Web Strands",   kSceneSpidersWeb },
+    { "Line of Fire",     "Airy Blackbody Flame Wall",           kSceneLineOfFire },
+    { "Trinity",          "Swirling 3-Lobed Electropaint Loop",  kSceneTrinity },
+    { "Ribbon Dance",     "Interlocking Rainbow Spirograph",     kSceneRibbonDance },
+    { "Particle Star",    "6-Arm Swirling Cyan Particle Star",   kSceneParticleStar },
+    { "Information Flow", "Digital Matrix Data Stream Grid",     kSceneInfoFlow },
+    { "Beyond the Stars", "Sweeping Green-Blue Harmonic Harp",   kSceneBeyondStars },
+    { "Turn Table",       "Tilted Glowing Green Vinyl Discs",    kSceneTurnTable },
+    { "Disco Ball",       "Golden Faceted Sphere & God Rays",    kSceneDiscoBall },
+    { "Block Spectrum",   "Green LED Block Equalizer Matrix",    kSceneBlockSpectrum },
+    { "Color Blocks",     "Multicolor Rainbow LED Equalizer",    kSceneColorBlocks },
+    { "Nebula Tunnel",    "3D Audio-Warped Space Vortex",        kSceneNebulaTunnel },
+    { "Plasma Ribbon",    "Harmonic Waves & Orbital Halo",       kScenePlasmaRibbon },
+    { "Kaleido Mandala",  "Symmetrical Geometric Pulse",         kSceneKaleidoMandala },
+    { "Aurora Drift",     "Calm Ambient Idle Screensaver",       kSceneAuroraDrift },
+    { "Basic Visualizer", "Center Spectrum Flame & Wave Halo",   kSceneBasicVisualizer },
+    { "Retro Waves",      "80s Skewed Neon Mosaic Waveform",     kSceneRetroWaves },
+    { "Pulse Waves",      "5 Glowing Harmonic Pulse Filaments",  kScenePulseWaves },
+    { "Chroma Beats",     "Arching Rainbow Pinstripe & Mist",    kSceneChromaBeats },
+    { "Audiosurf III",    "Mirrored Polar Eclipse Corona Ring",  kSceneAudiosurfIII },
+    { "Circular Dots",    "80-Dot Rainbow Circular Spectrum",    kSceneCircularDots },
+    { "Spectrum Wheel",   "Segmented Cyan Radial FFT & Violet Ring", kSceneSpectrumWheel },
+    { "Polyrhythm",       "21 Pentatonic Orbital Rings & Chimes",kScenePolyrhythm },
+};
+
+inline constexpr int kSceneCount = static_cast<int>(sizeof(kScenes) / sizeof(kScenes[0]));

@@ -1,0 +1,7 @@
+# Compiled binaries and user config
+liteviz.exe
+liteviz.ini
+src/*.res
+*.o
+*.obj
+*.log
