@@ -8,6 +8,18 @@ LiteViz captures whatever audio is playing on your default Windows playback devi
 
 Grab the latest standalone `liteviz.exe` from [Releases](https://github.com/aravindhms/liteviz/releases/latest) — no installer, DLLs, or runtime packages needed.
 
+## Screenshots
+
+### Visual Settings & 30-Scene Selector (`M` / `Tab`)
+![LiteViz Settings UI](assets/settings.png)
+
+### Visualizer Gallery
+| Ring of Fire | Retro Waves |
+| :---: | :---: |
+| ![Ring of Fire](assets/ring-of-fire.png) | ![Retro Waves](assets/retro-waves.png) |
+| **Chroma Beats** | **Polyrhythm** |
+| ![Chroma Beats](assets/chroma-beats.png) | ![Polyrhythm](assets/polyrhythm.png) |
+
 ## Features
 
 - **System-Wide Audio Capture**: WASAPI loopback capture with a 2048-point Hann-windowed FFT, 64 logarithmic frequency bands, waveform capture, onset/beat detection, and automatic gain control (AGC).
