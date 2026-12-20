@@ -1991,6 +1991,542 @@ float4 main(PSIn inp) : SV_Target {
 }
 )HLSL";
 
+// Scene 33: Fiber Optics (Shadertoy 33yyDd by nfxbeats)
+inline constexpr const char* kSceneFiberOptics = R"HLSL(
+float3 fiberHsl2Rgb(float3 c) {
+    float3 m = 6.0 * frac((c.x * 6.0 + float3(0.0, 4.0, 2.0)) / 6.0);
+    float3 rgb = clamp(abs(m - 3.0) - 1.0, 0.0, 1.0);
+    return c.z + c.y * (rgb - 0.5) * (1.0 - abs(2.0 * c.z - 1.0));
+}
+
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float minDim = max(min(uRes.x, uRes.y), 1.0);
+    float2 uv = (fragCoord - 0.5 * uRes) / minDim;
+
+    float bass = uAudio.x;
+    float mid = uAudio.y;
+    float treble = uAudio.z;
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+
+    float r = length(uv);
+    float angle = safeAtan2(uv.y, uv.x);
+    float depth = -log(r + 0.002);
+
+    float waviness = 0.045 + 0.040 * bass;
+    float swing = sin(uTime * 0.35) * 0.08;
+    float waveOffset = sin(depth * 1.2 + (uTime * 0.55 + uAudioTime * 0.45)) * waviness;
+    float finalAngle = frac((angle / 6.2831853) + 0.5 + waveOffset + swing);
+
+    float cablesCount = 45.0;
+    float cableID = floor(finalAngle * cablesCount);
+    float gvX = frac(finalAngle * cablesCount) - 0.5;
+
+    float rand = frac(sin(cableID * 12.9898) * 43758.5453);
+    float sVal = sampleSpec(clamp(rand * 0.90 + 0.03, 0.01, 0.96));
+    float randSpeed = (0.4 + rand * 0.6) * 2.0;
+    float cableHue = glmod(0.56 + (rand - 0.5) * 0.14 + uTime * 0.015, 1.0);
+    float cableThick = (0.19 + 0.06 * sVal) * (0.6 + rand * 0.4);
+    float borderWeight = 0.055;
+
+    float pulseFact = frac(depth + (uTime * 0.8 + uAudioTime * 0.9) * randSpeed);
+    float distToCore = abs(gvX);
+
+    float wireMask = invstep(max(cableThick - 0.05, 0.005), cableThick, distToCore);
+    float rimGlow = invstep(0.0, borderWeight, abs(distToCore - cableThick));
+
+    float dataPulse = invstep(0.0, 0.22, abs(pulseFact - 0.5));
+    float hotSpot = invstep(0.0, 0.045, abs(pulseFact - 0.52));
+    float3 baseCol = fiberHsl2Rgb(float3(cableHue, 0.82, 0.52));
+    float3 fiberCol = (baseCol * rimGlow * (1.2 + 0.8 * mid))
+                    + ((baseCol * dataPulse * (2.6 + 1.4 * sVal * sig)
+                      + float3(1.0, 1.0, 1.0) * hotSpot * (2.0 + 1.5 * treble + beat)) * wireMask);
+
+    float distFade = smoothstep(0.04, 0.20, r) * invstep(0.70, 1.60, r);
+    float fiberMask = clamp(wireMask + rimGlow, 0.0, 1.0) * distFade;
+    float3 backCol = float3(0.008, 0.016, 0.032) * exp(-r * 1.4) * (0.5 + 0.7 * bass);
+    float3 col = lerp(backCol, fiberCol, fiberMask);
+    col = col / (1.0 + col * 0.28);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 34: MIDI Pad Matrix (Shadertoy NcdXW4 by nfxbeats)
+inline constexpr const char* kSceneMidiPadMatrix = R"HLSL(
+float sdPadRoundedBox(float2 p, float2 b, float r) {
+    float2 q = abs(p) - b + r;
+    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+}
+
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 p = fragCoord - 0.5 * uRes;
+    float2 screenUV = fragCoord / uRes;
+
+    float bass = uAudio.x;
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+
+    float fGrid = 8.0;
+    float margin = 0.68;
+    float fitFactor = min(uRes.x / (fGrid + margin * 2.0 + 1.0), uRes.y / (fGrid + margin * 2.0 + 1.0)) * 0.90;
+    float2 gp = p / max(fitFactor, 1.0);
+
+    float2 matExt = float2(4.0, 4.0);
+    float2 outerHalf = matExt + float2(margin, margin);
+    float lightRad = 0.32 * 6.2831853;
+    float2 lightDir = float2(cos(lightRad), sin(lightRad));
+
+    float dOuter = sdPadRoundedBox(gp, outerHalf, 0.5);
+    float dTray = sdPadRoundedBox(gp, matExt + float2(0.12, 0.12), 0.15);
+    float dShadow = sdPadRoundedBox(gp + lightDir * 0.19, outerHalf, 0.55);
+    float shadowDim = 1.0 - (1.0 - smoothstep(0.0, 0.42, dShadow)) * 0.24;
+
+    float3 col = float3(0.014, 0.016, 0.022) * shadowDim;
+
+    if (dOuter < 0.0) {
+        float eps = 0.05;
+        float dR = sdPadRoundedBox(gp + float2(eps, 0.0), outerHalf, 0.5);
+        float dU = sdPadRoundedBox(gp + float2(0.0, eps), outerHalf, 0.5);
+        float2 norm2D = normalize(float2(dR - dOuter, dU - dOuter) + 0.0001);
+        float diffuse = clamp(dot(norm2D, lightDir) * 0.5 + 0.5, 0.0, 1.0);
+
+        float bevelFactor = clamp(-dOuter / 0.45, 0.0, 1.0);
+        float bevelShade = lerp(diffuse * 1.37, 1.0, smoothstep(0.0, 1.0, bevelFactor));
+        float trayLip = smoothstep(-0.25, 0.0, dTray);
+        float trayShadow = smoothstep(0.0, 0.35, -dTray);
+
+        float3 baseRgb = float3(0.16, 0.17, 0.20);
+        float3 surf = baseRgb * bevelShade;
+        surf = lerp(surf, baseRgb * 0.55, 1.0 - trayLip);
+        surf *= (0.7 + 0.3 * trayShadow);
+
+        float specAlign = max(0.0, dot(norm2D, lightDir));
+        float topEdge = invstep(0.0, 0.08, abs(dOuter + 0.05)) * (specAlign * specAlign);
+        surf += float3(0.42, 0.45, 0.52) * topEdge;
+        col = surf;
+    }
+
+    float2 gUV = gp + matExt;
+    if (gUV.x >= 0.0 && gUV.x < fGrid && gUV.y >= 0.0 && gUV.y < fGrid) {
+        float2 cellIdx = floor(gUV);
+        float2 cellUV = frac(gUV) - 0.5;
+
+        // 4-way quadrant mirror lookup matching ZGE MIDI Pad Matrix
+        float2 lIdx = cellIdx;
+        if (lIdx.x >= 4.0) lIdx.x = 7.0 - lIdx.x;
+        if (lIdx.y >= 4.0) lIdx.y = 7.0 - lIdx.y;
+
+        float ringDepth = min(min(lIdx.x, 7.0 - lIdx.x), min(lIdx.y, 7.0 - lIdx.y));
+        float2 normCoord = lIdx / 7.0;
+        float patRad = frac(length(normCoord - 0.5) * 1.8);
+        float patPerim = frac(0.5 * (normCoord.x + normCoord.y) + ringDepth * 0.15);
+        float finalNorm = frac(lerp(patPerim, patRad, 0.5));
+
+        float sVal = sampleSpec(clamp(finalNorm * 0.90 + 0.02, 0.01, 0.97));
+        float sSlow = sampleSpecSlow(clamp(finalNorm * 0.90 + 0.02, 0.01, 0.97));
+        float inwardWave = 0.5 + 0.5 * sin(uTime * 3.8 + uAudioTime * 1.6 - ringDepth * 1.5);
+        float env = clamp((0.65 * sVal + 0.35 * sSlow) * (0.65 + 0.55 * sig) + 0.25 * (1.0 - sig), 0.0, 1.0);
+        float energy = clamp(env * (1.0 + inwardWave * 0.40) + 0.22 * beat + 0.15 * bass, 0.0, 1.25);
+
+        float2 padHalf = float2(0.43, 0.43);
+        float padRad = 0.15;
+        float dPad = sdPadRoundedBox(cellUV, padHalf, padRad);
+
+        float hue = frac(0.65 - finalNorm * 0.85 + energy * 0.14 + uTime * 0.02);
+        float3 hueCol = clamp(abs(frac(hue + float3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
+        float3 ledCol = lerp(float3(1.0, 1.0, 1.0), hueCol, 0.85) * (0.85 + energy * 0.95);
+
+        if (dPad < 0.0) {
+            float depthShade = clamp(-dPad / padRad, 0.0, 1.0);
+            float3 padBase = float3(0.11, 0.12, 0.14) + float3(0.04, 0.04, 0.04) * depthShade;
+            float distC = length(cellUV);
+            float ledCore = exp(-distC * 4.2) * (0.25 + 2.3 * energy);
+            float ledGlow = exp(-distC * 1.8) * (0.15 + 1.1 * energy);
+            float bevel = smoothstep(-0.02, 0.0, dPad) * 0.35;
+            col = padBase + ledCol * (ledCore + ledGlow * 0.5) + float3(bevel, bevel, bevel);
+        } else {
+            float gapGlow = exp(-max(dPad, 0.0) * 8.0) * (0.10 + 0.75 * energy);
+            col += ledCol * gapGlow * 0.45;
+        }
+    }
+
+    float2 sn = screenUV - 0.5;
+    col *= clamp(1.0 - dot(sn, sn) * 0.55, 0.0, 1.0);
+    col = col / (1.0 + col * 0.25);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 35: Cathode Ray Oscilloscope (Shadertoy XfVyDK by Cotterzz)
+inline constexpr const char* kSceneCathodeScope = R"HLSL(
+float scopeTraceY(float x, float sig, float bass, float beat) {
+    float wave = sampleWave(x);
+    float env = sin(x * 30.0 + uTime * 2.5) / max(3.0, 18.0 * pow(abs(0.5 - x), 2.0) + 1.0);
+    return 0.5 + 0.32 * wave * (0.50 + 0.65 * sig) * (1.0 + 0.25 * beat + 0.20 * bass)
+               + env * (0.22 + 0.55 * (1.0 - sig));
+}
+
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uv = fragCoord / uRes;
+    float aspect = uRes.x / max(uRes.y, 1.0);
+
+    float bass = uAudio.x;
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+
+    // Subtle etched CRT graticule grid
+    float2 gr = abs(frac(uv * float2(10.0, 8.0)) - 0.5);
+    float grid = invstep(0.46, 0.495, max(gr.x, gr.y));
+    float centerCross = invstep(0.0, 0.0025, min(abs(uv.x - 0.5), abs(uv.y - 0.5)));
+    float3 col = float3(0.004, 0.016, 0.010) + float3(0.02, 0.07, 0.04) * (1.0 - grid) + float3(0.03, 0.10, 0.05) * centerCross;
+
+    // Sweeping CRT electron beam head with phosphor persistence tail
+    float beamX = frac(uTime * 0.48 + uAudioTime * 0.16);
+    float trail = frac(beamX - uv.x);
+    float persistence = exp(-trail * 3.1);
+
+    float yp = scopeTraceY(uv.x, sig, bass, beat);
+    float dy = abs(uv.y - yp);
+    float traceGlow = (0.0028 / (dy + 0.0022)) * (0.25 + 0.95 * persistence);
+    float traceCore = invstep(0.0012, 0.0048, dy) * (0.30 + 0.90 * persistence);
+
+    float yHead = scopeTraceY(beamX, sig, bass, beat);
+    float dHead = length((uv - float2(beamX, yHead)) * float2(aspect, 1.0));
+    float headFlare = 0.0055 / (dHead + 0.0035);
+
+    col += float3(0.18, 0.98, 0.48) * traceGlow * 0.65;
+    col += float3(0.75, 1.00, 0.84) * traceCore * 0.70;
+    col += float3(0.85, 1.00, 0.92) * headFlare * (0.65 + 0.55 * beat);
+
+    // CRT rounded tube vignette
+    float2 vig = uv - 0.5;
+    col *= clamp(1.0 - dot(vig, vig) * 0.95, 0.0, 1.0);
+    col = col / (1.0 + col * 0.25);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 36: PolarVisualizer (Shadertoy 4lySzy by Lallis)
+inline constexpr const char* kScenePolarVisualizer = R"HLSL(
+float3 drawPolarBands(float2 uv, float sig, float beat) {
+    float2 p = 2.0 * uv - 1.0;
+    p.x *= uRes.x / max(uRes.y, 1.0);
+
+    float rad = length(p);
+    float a0 = safeAtan2(p.y, p.x) - 1.5707963;
+    float a1 = glmod(a0, 6.2831853);
+    float a2 = glmod(-a0, 6.2831853);
+
+    float nBands = 32.0;
+    float i = floor(rad * nBands);
+    float f = frac(rad * nBands);
+    float band = i / nBands;
+    band = band * band * band * 0.95 + 0.02;
+
+    float s = 0.0;
+    if (rad < 1.0) {
+        float sp = sampleSpec(clamp(band, 0.01, 0.97));
+        float idle = (0.28 + 0.20 * sin(i * 0.45 - uTime * 2.2)) * (1.0 - sig);
+        s = clamp(sp * (0.78 + 0.48 * sig + 0.22 * beat) + idle, 0.0, 1.05);
+    }
+
+    float3 c0 = float3(0.05, 0.05, 1.00);
+    float3 c1 = float3(0.05, 1.00, 1.00);
+    float3 c2 = float3(0.50, 1.00, 0.25);
+    float3 c3 = float3(1.00, 0.75, 0.25);
+    float3 gradCol = lerp(c0, c1, clamp(s * 3.0, 0.0, 1.0));
+    gradCol = lerp(gradCol, c2, clamp(s * 3.0 - 1.0, 0.0, 1.0));
+    gradCol = lerp(gradCol, c3, clamp(s * 3.0 - 2.0, 0.0, 1.0));
+
+    float h = 1.5707963;
+    float colA = 1.0 - smoothstep(-0.48, 0.0, a1 - s * h);
+    float colB = 1.0 - smoothstep(-0.48, 0.0, a2 - s * h);
+    float arcMask = lerp(colA, colB, step(0.0, a1 - 3.1415926));
+    float ringMask = smoothstep(0.125, 0.375, f) * invstep(0.625, 0.875, f);
+    return clamp(gradCol * arcMask * ringMask, 0.0, 1.0);
+}
+
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uv = fragCoord / uRes;
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+
+    float2 p = float2(uv.x, uv.y + 0.2);
+    float3 col = drawPolarBands(p, sig, beat);
+
+    // 2-tap stage floor reflection + circular ambient floor glow
+    float3 ref = 0.5 * (drawPolarBands(float2(p.x + 0.004, 1.0 - p.y), sig, beat)
+                      + drawPolarBands(float2(p.x - 0.004, 1.0 - p.y), sig, beat));
+    float plBg = 0.06 * invstep(0.0, 1.0, length(p * 2.0 - 1.0)) * smoothstep(0.5, 0.65, 1.0 - uv.y);
+    col += float3(0.05, 0.14, 0.22) * plBg * (0.6 + 0.6 * uAudio.x);
+    col += ref * smoothstep(0.125, 1.6125, p.y) * 0.65;
+
+    col = clamp(col, 0.0, 1.0);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 37: Bouncing Bars (Shadertoy W3y3Wy by mrange)
+inline constexpr const char* kSceneBouncingBars = R"HLSL(
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 p = (fragCoord * 2.0 - uRes) / max(uRes.y, 1.0);
+
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+
+    float antiAlias = 1.4142135 / max(uRes.y, 1.0);
+    float aspectScale = 0.90 * uRes.x / max(uRes.y, 1.0);
+    float yOffset = 0.33;
+
+    float3 col = float3(0.0, 0.0, 0.0);
+    float2 op = p;
+    op.y += yOffset;
+
+    p /= max(aspectScale, 0.1);
+    p.y += yOffset / max(aspectScale, 0.1);
+
+    float2 normPos = (1.0 + p) * 0.5;
+    float barWidth = 0.014;
+    float barIndex = floor(normPos.x / barWidth + 0.5) * barWidth;
+
+    if (barIndex >= 0.0 && barIndex <= 1.0) {
+        float2 localPos = float2(normPos.x - barIndex, abs(normPos.y - 0.5));
+        float sp = sampleSpec(clamp(barIndex * 0.92 + 0.01, 0.005, 0.98));
+        float idle = (0.14 + 0.08 * sin(barIndex * 18.0 - uTime * 2.5)) * (1.0 - sig);
+        float amp = (sp * (0.75 + 0.45 * sig + 0.25 * beat) + idle) * sqrt(barIndex + 0.20) * 2.35 / max(aspectScale, 0.1) - 0.16;
+        localPos.y -= max(amp, 0.02) * 0.30;
+
+        float distToBar = aspectScale * ((localPos.y > 0.0 ? length(localPos) : abs(localPos.x)) - barWidth * 0.38);
+        float3 barCol = (1.0 + sin(abs(p.y) - uTime + 2.0 * p.x + float3(0.0, 1.0, 2.0))) * (1.25 + (p.y >= 0.0 ? 1.0 : -0.65));
+        col = lerp(col, barCol, invstep(-antiAlias, antiAlias, distToBar));
+    }
+
+    if (abs(op.y) < 2.2 * antiAlias) {
+        col = float3(1.8, 1.8, 1.9);
+    }
+    if (op.y < 0.0) {
+        col -= 0.012 * float3(1.0, 3.0, 21.0) * op.y;
+    }
+
+    col = sqrt(max(tanh(col), 0.0));
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 38: Neon Ripples (Shadertoy tlf3R8 by kiyamada96)
+inline constexpr const char* kSceneNeonRipples = R"HLSL(
+float rippleRing(float2 p, float scale, float speed) {
+    p.x += sin(p.y * 20.0 + uTime * speed + uAudioTime * 2.5) * 0.05;
+    return 0.036 / max(abs(length(p) - 0.1 * scale), 0.008);
+}
+
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 p = (fragCoord * 2.0 - uRes) / max(min(uRes.x, uRes.y), 1.0);
+
+    float bass = uAudio.x;
+    float mid = uAudio.y;
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+
+    float sLow = sampleSpec(0.03) * (0.65 + 0.55 * sig) + 0.25 * (1.0 - sig);
+    float sMid = sampleSpec(0.24) * (0.65 + 0.55 * sig) + 0.20 * (1.0 - sig);
+    float sHi  = sampleSpec(0.60) * (0.65 + 0.55 * sig) + 0.18 * (1.0 - sig);
+
+    float d = rippleRing(p * (0.62 + 0.55 * sLow + 0.25 * beat), 4.0, 6.0);
+    float h = rippleRing(p * (0.52 + 0.50 * sMid + 0.20 * bass), 4.0, -5.0);
+    float o = rippleRing(p * (0.42 + 0.45 * sHi  + 0.18 * mid),  4.0, 4.0);
+
+    float3 colA = float3(0.20, 0.72, 1.00);
+    float3 colB = float3(0.92, 0.16, 0.62);
+    float3 colC = float3(0.12, 0.42, 0.85);
+    float3 col = max(max(d * colA, h * colB), o * colC);
+
+    col = col / (1.0 + col * 0.35);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 39: Neon Pulse (Shadertoy 33dfzr by ArthurTent)
+inline constexpr const char* kSceneNeonPulse = R"HLSL(
+float sdPulseTri(float2 p) {
+    float k = 1.7320508;
+    p.x = abs(p.x) - 1.0;
+    p.y = p.y + 1.0 / k;
+    if (p.x + k * p.y > 0.0) p = float2(p.x - k * p.y, -k * p.x - p.y) * 0.5;
+    p.x -= clamp(p.x, -2.0, 0.0);
+    return -length(p) * (p.y >= 0.0 ? 1.0 : -1.0);
+}
+
+float sdPulseBox(float2 p, float2 b) {
+    float2 d = abs(p) - b;
+    return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
+}
+
+float pulseShatter(float2 p, float energy) {
+    float2 id = floor(p);
+    float h = hash21(id) * energy;
+    float2 fp = frac(p) - 0.5;
+    float d = length(fp * (0.6 + 0.4 * sin(h + uTime))) - 0.25;
+    return invstep(0.0, 0.025, abs(d)) * (0.3 + 0.7 * h);
+}
+
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uv = (2.0 * fragCoord - uRes) / max(uRes.x, uRes.y);
+
+    float bass = uAudio.x;
+    float mid = uAudio.y;
+    float high = uAudio.z;
+    float energySum = (uAudio.x + uAudio.y + uAudio.z + uMeta.x) * 0.35 + 0.25 * (1.0 - uMeta.z);
+
+    float t = uTime * 0.28 + uAudioTime * 0.12;
+    float a = safeAtan2(uv.y, uv.x);
+    float r = length(uv);
+    float kSym = 6.0 + floor(clamp(mid, 0.0, 1.0) * 6.0);
+    float sector = 6.2831853 / kSym;
+    a = glmod(a, sector) - sector * 0.5;
+    uv = float2(cos(a), sin(a)) * r;
+
+    float2 p = rot2v(uv, t * 0.3);
+    float dC = length(p) - (0.22 + 0.05 * bass);
+    float dT = sdPulseTri(p * 3.0) / 3.0;
+    float dB = sdPulseBox(p, float2(0.20 + 0.04 * mid, 0.20 + 0.04 * mid));
+    float d = lerp(lerp(dC, dT, smoothstep(0.2, 0.8, mid)), dB, smoothstep(0.3, 0.9, high));
+
+    float core = clamp(0.012 / max(0.012, abs(d)), 0.0, 1.0) * (0.75 + bass * 1.6);
+    float ring = clamp(0.012 / max(0.012, abs(r - 0.5 - 0.05 * sin(t + mid))), 0.0, 1.0) * (0.55 + high);
+    float flow = 0.5 * (sin(p.x * 4.0 + t + bass * 2.0) + sin(p.y * 3.0 - t * 1.2 + mid * 2.0));
+    float ribbon = invstep(0.0, 0.055, abs(flow));
+
+    float2 sp = rot2v(uv * 8.0, t * 0.2);
+    float sh = (pulseShatter(sp, energySum) + pulseShatter(sp + float2(1.3, -0.7), energySum)) * (0.35 + 0.7 * high);
+
+    float energy = ribbon * 0.8 + core + ring * 0.95 + sh * 0.75;
+    float hue = t * 0.1 + r * 0.4 + mid * 0.35 + sh * 0.2;
+    float3 col = (0.5 + 0.5 * cos(6.2831853 * (hue + float3(0.0, 0.33, 0.67)))) * energy * 2.2;
+    col += float3(0.025, 0.035, 0.055);
+    col *= invstep(0.30, 1.10, r);
+    col = col / (1.0 + col * 0.28);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 40: Radial Vortex (Shadertoy lcjBzt by ArthurTent)
+inline constexpr const char* kSceneRadialVortex = R"HLSL(
+float3 vortexHsv2Rgb(float3 c) {
+    float3 K = float3(1.0, 2.0 / 3.0, 1.0 / 3.0);
+    float3 p = abs(frac(c.xxx + K) * 6.0 - 3.0);
+    return c.z * lerp(K.xxx, clamp(p - 1.0, 0.0, 1.0), c.y);
+}
+
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float minDim = max(min(uRes.x, uRes.y), 1.0);
+    float2 uv = (fragCoord - 0.5 * uRes) / minDim;
+
+    float bass = uAudio.x;
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+
+    float dist = 2.0 / max(length(uv), 0.08);
+    float normDist = clamp(1.0 - dist / 20.0, 0.0, 1.0);
+
+    // Swirling cosmic tunnel noise mist
+    float angDeg = (safeAtan2(uv.y, uv.x) + 3.14159265) / 6.2831853;
+    float nPhase = angDeg * 8.0;
+    float nz = vnoise(float2(nPhase, dist * 0.28 + uTime * 1.4 + uAudioTime * 0.6));
+    float alpha = nz * nz;
+    float3 haze = float3(0.0, 0.0, 0.0);
+    if (alpha > 0.22 && dist < 20.0) {
+        float fadeA = clamp((alpha - 0.22) / 0.78, 0.0, 1.0) * normDist * (1.2 + 0.8 * bass + 0.5 * beat);
+        float cShift = vnoise(uv * 2.5 + float2(normDist + uTime * 0.4, 0.0));
+        haze = vortexHsv2Rgb(float3(cShift + uTime * 0.04, 0.85 * normDist, fadeA));
+    }
+
+    // Concentric segmented rainbow radial cones around center void
+    float2 uv2 = uv * 9.5;
+    float r = length(uv2);
+    float th = frac((safeAtan2(uv2.y, uv2.x) + 3.14159265) / 6.2831853 + uTime * 0.10 + uAudioTime * 0.04);
+    float N = 30.0;
+    float ith = glmod(floor(th * N) / N, 1.0);
+    float fth = glmod(th, 1.0 / N) * N;
+
+    float sp = sampleSpec(clamp(ith * 0.90 + 0.02, 0.01, 0.97)) * (0.75 + 0.45 * sig)
+             + (0.16 + 0.10 * sin(ith * 18.0 - uTime * 2.4)) * (1.0 - sig);
+
+    float stripeFact = 1.4;
+    float s = step(1.0, r)
+            * step(0.35, abs(fth) * r)
+            * step(frac(4.0 * r * stripeFact), 0.78)
+            * step(1.35 * r, floor((1.5 + 8.0 * sp) * stripeFact) / stripeFact);
+
+    float3 bars = s * vortexHsv2Rgb(float3(ith, 0.95, 1.15 - normDist * 0.45));
+    float3 col = haze + bars;
+    col = col / (1.0 + col * 0.25);
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 41: Losange Fractal (Shadertoy dlfcWS by edes)
+inline constexpr const char* kSceneLosangeFractal = R"HLSL(
+float sdRhombus(float2 p, float2 b) {
+    p = abs(p);
+    float nd = b.x * (b.x - 2.0 * p.x) - b.y * (b.y - 2.0 * p.y);
+    float h = clamp(nd / max(dot(b, b), 1e-5), -1.0, 1.0);
+    float d = length(p - 0.5 * b * float2(1.0 - h, 1.0 + h));
+    return d * ((p.x * b.y + p.y * b.x - b.x * b.y) >= 0.0 ? 1.0 : -1.0);
+}
+
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uv = (fragCoord * 2.0 - uRes) / max(uRes.y, 1.0);
+
+    float bass = uAudio.x;
+    float mid = uAudio.y;
+    float treble = uAudio.z;
+    float beat = uAudio.w;
+    float sig = uMeta.z;
+
+    float sLow = sampleSpec(0.05) * (0.65 + 0.55 * sig) + 0.28 * (1.0 - sig);
+    float sMid = sampleSpec(0.28) * (0.65 + 0.55 * sig) + 0.24 * (1.0 - sig);
+    float sHi  = sampleSpec(0.65) * (0.65 + 0.55 * sig) + 0.26 * (1.0 - sig);
+
+    float2 uv0 = uv;
+    float baseR = length(uv0);
+    uv = rot2v(uv, uTime * 0.10 + uAudioTime * 0.05);
+
+    float3 finalCol = float3(0.0, 0.0, 0.0);
+    for (int i = 0; i < 3; ++i) {
+        float fi = (float)i;
+        uv = frac(uv * 1.5) - 0.5;
+
+        float d = sdRhombus(uv, float2(0.06, 0.06)) * exp(-baseR);
+        float3 col = palette(baseR * (0.35 + fi * 0.45 * (0.3 + sMid)) + uTime * 0.22,
+                             float3(0.5, 0.5, 0.5),
+                             float3(0.5, 0.5, 0.5),
+                             float3(1.0, 1.0, 1.0),
+                             float3(0.263, 0.416, 0.557));
+
+        d = d * (pow(max(sLow * 1.15, 0.05), 1.1) + 0.35 * sin(uTime) + 0.45 * cos(-uTime) + 0.4);
+        d = abs(d - 0.22);
+        float glow = clamp((0.020 + 0.032 * sHi + 0.018 * beat) / max(d, 0.010), 0.0, 3.0);
+        glow = glow * sqrt(max(glow, 1e-4));
+
+        col.r *= (0.45 + 0.75 * sLow + 0.25 * bass);
+        finalCol += col * glow * (0.55 + 0.35 * treble);
+    }
+
+    finalCol = finalCol / (1.0 + finalCol * 0.35);
+    return float4(finalCol, 1.0);
+}
+)HLSL";
+
 inline constexpr SceneDef kScenes[] = {
     { "Glow Cubes",       "Radial Glowing Wireframe Cube Wheel", kSceneGlowCubes },
     { "Monster Spectrum", "Wide Pink Mirrored EQ & Space Bokeh", kSceneMonsterSpectrum },
@@ -2024,6 +2560,15 @@ inline constexpr SceneDef kScenes[] = {
     { "Polyrhythm",       "21 Pentatonic Orbital Rings & Chimes",kScenePolyrhythm },
     { "Arcane Reactor",   "Swirling Cyan Reactor & Stippled Rings", kSceneArcaneReactor },
     { "Radial Spectrum",  "72-Bar Rainbow EQ Ring on Starry Sky",kSceneRadialSpectrum },
+    { "Fiber Optics",     "Spinning Fiber Cable Tunnel & Pulses",kSceneFiberOptics },
+    { "MIDI Pad Matrix",  "3D Lit 8x8 Translucent Controller Pads", kSceneMidiPadMatrix },
+    { "Cathode Scope",    "Sweeping Phosphor CRT Oscilloscope",  kSceneCathodeScope },
+    { "Polar Arcs",       "32 Concentric Rainbow Floor-Lit Arcs",kScenePolarVisualizer },
+    { "Bouncing Bars",    "Horizon-Mirrored Rainbow Capsule Bars", kSceneBouncingBars },
+    { "Neon Ripples",     "Concentric Wavy Cyan & Magenta Rings",kSceneNeonRipples },
+    { "Neon Pulse",       "Kaleidoscopic Morphing Mandala & Grid", kSceneNeonPulse },
+    { "Radial Vortex",    "30-Cone Equalizer & Cosmic Mist",     kSceneRadialVortex },
+    { "Losange Fractal",  "Recursive Glowing Diamond Tiling",    kSceneLosangeFractal },
 };
 
 inline constexpr int kSceneCount = static_cast<int>(sizeof(kScenes) / sizeof(kScenes[0]));
