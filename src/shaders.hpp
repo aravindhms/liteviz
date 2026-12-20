@@ -2060,7 +2060,6 @@ float sdPadRoundedBox(float2 p, float2 b, float r) {
 
 float4 main(PSIn inp) : SV_Target {
     float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
-    float2 p = fragCoord - 0.5 * uRes;
     float2 screenUV = fragCoord / uRes;
 
     float bass = uAudio.x;
@@ -2069,93 +2068,53 @@ float4 main(PSIn inp) : SV_Target {
 
     float cols = max(8.0, floor(8.0 * uRes.x / max(uRes.y, 1.0) + 0.5));
     float rows = 8.0;
-    float margin = 0.50;
-    float fitFactor = min(uRes.x / (cols + margin * 2.0 + 0.25), uRes.y / (rows + margin * 2.0 + 0.25)) * 0.98;
-    float2 gp = p / max(fitFactor, 1.0);
+    float2 gUV = screenUV * float2(cols, rows);
+    float2 cellIdx = clamp(floor(gUV), float2(0.0, 0.0), float2(cols - 1.0, rows - 1.0));
+    float2 cellUV = frac(gUV) - 0.5;
 
-    float2 matExt = float2(cols * 0.5, rows * 0.5);
-    float2 outerHalf = matExt + float2(margin, margin);
-    float lightRad = 0.32 * 6.2831853;
-    float2 lightDir = float2(cos(lightRad), sin(lightRad));
+    // 4-way symmetric mirror lookup across full-screen pad matrix
+    float2 lIdx = float2(
+        min(cellIdx.x, (cols - 1.0) - cellIdx.x),
+        min(cellIdx.y, (rows - 1.0) - cellIdx.y)
+    );
+    float halfC = max((cols - 1.0) * 0.5, 1.0);
+    float halfR = max((rows - 1.0) * 0.5, 1.0);
+    float ringDepth = min(lIdx.x, lIdx.y);
+    float2 normCoord = float2(lIdx.x / halfC, lIdx.y / halfR) * 0.5;
+    float patRad = frac(length(normCoord - 0.5) * 1.8);
+    float patPerim = frac(0.5 * (normCoord.x + normCoord.y) + ringDepth * 0.15);
+    float finalNorm = frac(lerp(patPerim, patRad, 0.5));
 
-    float dOuter = sdPadRoundedBox(gp, outerHalf, 0.45);
-    float dTray = sdPadRoundedBox(gp, matExt + float2(0.10, 0.10), 0.15);
-    float dShadow = sdPadRoundedBox(gp + lightDir * 0.19, outerHalf, 0.50);
-    float shadowDim = 1.0 - (1.0 - smoothstep(0.0, 0.42, dShadow)) * 0.24;
+    float sVal = sampleSpec(clamp(finalNorm * 0.90 + 0.02, 0.01, 0.97));
+    float sSlow = sampleSpecSlow(clamp(finalNorm * 0.90 + 0.02, 0.01, 0.97));
+    float inwardWave = 0.5 + 0.5 * sin(uTime * 3.8 + uAudioTime * 1.6 - ringDepth * 1.5);
+    float env = clamp((0.65 * sVal + 0.35 * sSlow) * (0.65 + 0.55 * sig) + 0.25 * (1.0 - sig), 0.0, 1.0);
+    float energy = clamp(env * (1.0 + inwardWave * 0.40) + 0.22 * beat + 0.15 * bass, 0.0, 1.25);
 
-    float3 col = float3(0.014, 0.016, 0.022) * shadowDim;
+    float2 padHalf = float2(0.43, 0.43);
+    float padRad = 0.15;
+    float dPad = sdPadRoundedBox(cellUV, padHalf, padRad);
 
-    if (dOuter < 0.0) {
-        float eps = 0.05;
-        float dR = sdPadRoundedBox(gp + float2(eps, 0.0), outerHalf, 0.45);
-        float dU = sdPadRoundedBox(gp + float2(0.0, eps), outerHalf, 0.45);
-        float2 norm2D = normalize(float2(dR - dOuter, dU - dOuter) + 0.0001);
-        float diffuse = clamp(dot(norm2D, lightDir) * 0.5 + 0.5, 0.0, 1.0);
+    float hue = frac(0.65 - finalNorm * 0.85 + energy * 0.14 + uTime * 0.02);
+    float3 hueCol = clamp(abs(frac(hue + float3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
+    float3 ledCol = lerp(float3(1.0, 1.0, 1.0), hueCol, 0.85) * (0.85 + energy * 0.95);
 
-        float bevelFactor = clamp(-dOuter / 0.40, 0.0, 1.0);
-        float bevelShade = lerp(diffuse * 1.37, 1.0, smoothstep(0.0, 1.0, bevelFactor));
-        float trayLip = smoothstep(-0.25, 0.0, dTray);
-        float trayShadow = smoothstep(0.0, 0.35, -dTray);
-
-        float3 baseRgb = float3(0.16, 0.17, 0.20);
-        float3 surf = baseRgb * bevelShade;
-        surf = lerp(surf, baseRgb * 0.55, 1.0 - trayLip);
-        surf *= (0.7 + 0.3 * trayShadow);
-
-        float specAlign = max(0.0, dot(norm2D, lightDir));
-        float topEdge = invstep(0.0, 0.08, abs(dOuter + 0.05)) * (specAlign * specAlign);
-        surf += float3(0.42, 0.45, 0.52) * topEdge;
-        col = surf;
-    }
-
-    float2 gUV = gp + matExt;
-    if (gUV.x >= 0.0 && gUV.x < cols && gUV.y >= 0.0 && gUV.y < rows) {
-        float2 cellIdx = floor(gUV);
-        float2 cellUV = frac(gUV) - 0.5;
-
-        // 4-way symmetric mirror lookup across responsive widescreen pad matrix
-        float2 lIdx = float2(
-            min(cellIdx.x, (cols - 1.0) - cellIdx.x),
-            min(cellIdx.y, (rows - 1.0) - cellIdx.y)
-        );
-        float halfC = max((cols - 1.0) * 0.5, 1.0);
-        float halfR = max((rows - 1.0) * 0.5, 1.0);
-        float ringDepth = min(lIdx.x, lIdx.y);
-        float2 normCoord = float2(lIdx.x / halfC, lIdx.y / halfR) * 0.5;
-        float patRad = frac(length(normCoord - 0.5) * 1.8);
-        float patPerim = frac(0.5 * (normCoord.x + normCoord.y) + ringDepth * 0.15);
-        float finalNorm = frac(lerp(patPerim, patRad, 0.5));
-
-        float sVal = sampleSpec(clamp(finalNorm * 0.90 + 0.02, 0.01, 0.97));
-        float sSlow = sampleSpecSlow(clamp(finalNorm * 0.90 + 0.02, 0.01, 0.97));
-        float inwardWave = 0.5 + 0.5 * sin(uTime * 3.8 + uAudioTime * 1.6 - ringDepth * 1.5);
-        float env = clamp((0.65 * sVal + 0.35 * sSlow) * (0.65 + 0.55 * sig) + 0.25 * (1.0 - sig), 0.0, 1.0);
-        float energy = clamp(env * (1.0 + inwardWave * 0.40) + 0.22 * beat + 0.15 * bass, 0.0, 1.25);
-
-        float2 padHalf = float2(0.43, 0.43);
-        float padRad = 0.15;
-        float dPad = sdPadRoundedBox(cellUV, padHalf, padRad);
-
-        float hue = frac(0.65 - finalNorm * 0.85 + energy * 0.14 + uTime * 0.02);
-        float3 hueCol = clamp(abs(frac(hue + float3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
-        float3 ledCol = lerp(float3(1.0, 1.0, 1.0), hueCol, 0.85) * (0.85 + energy * 0.95);
-
-        if (dPad < 0.0) {
-            float depthShade = clamp(-dPad / padRad, 0.0, 1.0);
-            float3 padBase = float3(0.11, 0.12, 0.14) + float3(0.04, 0.04, 0.04) * depthShade;
-            float distC = length(cellUV);
-            float ledCore = exp(-distC * 4.2) * (0.25 + 2.3 * energy);
-            float ledGlow = exp(-distC * 1.8) * (0.15 + 1.1 * energy);
-            float bevel = smoothstep(-0.02, 0.0, dPad) * 0.35;
-            col = padBase + ledCol * (ledCore + ledGlow * 0.5) + float3(bevel, bevel, bevel);
-        } else {
-            float gapGlow = exp(-max(dPad, 0.0) * 8.0) * (0.10 + 0.75 * energy);
-            col += ledCol * gapGlow * 0.45;
-        }
+    float3 col = float3(0.03, 0.035, 0.045);
+    if (dPad < 0.0) {
+        float depthShade = clamp(-dPad / padRad, 0.0, 1.0);
+        float3 padBase = float3(0.11, 0.12, 0.14) + float3(0.04, 0.04, 0.04) * depthShade;
+        float distC = length(cellUV);
+        float ledCore = exp(-distC * 4.2) * (0.25 + 2.3 * energy);
+        float ledGlow = exp(-distC * 1.8) * (0.15 + 1.1 * energy);
+        float bevel = smoothstep(-0.02, 0.0, dPad) * 0.35;
+        col = padBase + ledCol * (ledCore + ledGlow * 0.5) + float3(bevel, bevel, bevel);
+    } else {
+        float gapGlow = exp(-max(dPad, 0.0) * 8.0) * (0.10 + 0.75 * energy);
+        col += ledCol * gapGlow * 0.45;
     }
 
     float2 sn = screenUV - 0.5;
-    col *= clamp(1.0 - dot(sn, sn) * 0.55, 0.0, 1.0);
+    col *= clamp(1.0 - dot(sn, sn) * 0.22, 0.0, 1.0);
     col = col / (1.0 + col * 0.25);
     return float4(col, 1.0);
 }
