@@ -1,8 +1,8 @@
 # LiteViz
 
-An ultra-lightweight (~447 KB standalone `.exe`, zero external runtime dependencies) system audio visualizer for Windows.
+An ultra-lightweight (~452 KB standalone `.exe`, zero external runtime dependencies) system audio visualizer for Windows.
 
-LiteViz captures whatever audio is playing on your default Windows playback device via **WASAPI Loopback** (Spotify, YouTube, browsers, VLC, games, etc.) and renders **30 GPU-accelerated reactive shaders** in **Direct3D 11**. Designed to run smoothly when your PC is idle or alongside daily work, with minimal CPU/memory footprint and an optional 30 FPS Eco Mode.
+LiteViz captures whatever audio is playing on your default Windows playback device via **WASAPI Loopback** (Spotify, YouTube, browsers, VLC, games, etc.) and renders **32 GPU-accelerated reactive shaders** in **Direct3D 11**. Designed to run smoothly when your PC is idle or alongside daily work, with minimal CPU/memory footprint and an optional 30 FPS Eco Mode.
 
 ## Download
 
@@ -10,7 +10,7 @@ Grab the latest standalone `liteviz.exe` from [Releases](https://github.com/arav
 
 ## Screenshots
 
-### Visual Settings & 30-Scene Selector (`M` / `Tab`)
+### Visual Settings & 32-Scene Selector (`M` / `Tab`)
 ![LiteViz Settings UI](assets/settings.png)
 
 ### Visualizer Gallery
@@ -23,7 +23,7 @@ Grab the latest standalone `liteviz.exe` from [Releases](https://github.com/arav
 ## Features
 
 - **System-Wide Audio Capture**: WASAPI loopback capture with a 2048-point Hann-windowed FFT, 64 logarithmic frequency bands, waveform capture, onset/beat detection, and automatic gain control (AGC).
-- **30 Built-In Visualizers**: From neon waveform mosaics, LED equalizers, and polyrhythmic rings to volumetric fire, cosmic tunnels, and ambient night skies.
+- **32 Built-In Visualizers**: From neon waveform mosaics, LED equalizers, and polyrhythmic rings to volumetric fire, cosmic tunnels, and ambient night skies.
 - **Visual Settings Grid (`M` / `Tab` / Right-Click)**: Windows-style UI with live-rendered scene preview thumbnails so you can pick scenes at a glance, choose which scenes belong in Auto-Cycle, and tweak every option with automatic saving to `liteviz.ini`.
 - **Flexible Display Modes**: Fullscreen (`F` / `F11` / Double-Click), borderless window (`B`), Always-on-Top (`T`), Eco Mode 30 FPS cap (`E`), Keep-Screen-Awake toggle (`K`), and auto-hiding HUD + cursor after 2.5 seconds of inactivity.
 
@@ -59,6 +59,8 @@ Grab the latest standalone `liteviz.exe` from [Releases](https://github.com/arav
 28. **Circular Dots** — 80-dot colorful circular FFT ring
 29. **Spectrum Wheel** — Segmented cyan radial FFT wheel and violet pulse ring
 30. **Polyrhythm** — 21 concentric pentatonic orbital rings with radial chime flashes
+31. **Arcane Reactor** — Swirling cyan vortex core with stippled concentric interference arcs
+32. **Radial Spectrum** — 72-bar rainbow equalizer ring on a starry night backdrop
 
 ## Usage & CLI Flags
 
@@ -74,7 +76,7 @@ Optional command-line flags:
 | `-b`, `--borderless` | Start in borderless window mode |
 | `-t`, `--top` | Keep window always on top |
 | `-e`, `--eco` | Eco mode (30 FPS cap for minimal GPU/battery usage) |
-| `-s <1..30>`, `--scene <1..30>` | Start on a specific scene number |
+| `-s <1..32>`, `--scene <1..32>` | Start on a specific scene number |
 | `--no-auto` | Disable 30-second automatic scene cycling |
 
 ## Controls
@@ -108,4 +110,4 @@ build.bat
 
 ## Acknowledgments
 
-Built with native Win32, Direct3D 11, DXGI, and WASAPI. Scenes 23–30 incorporate HLSL adaptations inspired by community Shadertoy visualizers (`lsdGR8`, `XsGBzK`, `4tS3W3`, `lsffWX`, `MsBXRK`, `ldKSDh`, `wsjXzD`, `XXjXzz`).
+Built with native Win32, Direct3D 11, DXGI, and WASAPI. Scenes 23–32 incorporate HLSL adaptations inspired by community Shadertoy visualizers (`lsdGR8`, `XsGBzK`, `4tS3W3`, `lsffWX`, `MsBXRK`, `ldKSDh`, `wsjXzD`, `XXjXzz`, `fcBGzc`, `NXVXDz`).

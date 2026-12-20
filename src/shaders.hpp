@@ -65,7 +65,8 @@ float glmod(float x, float y) {
 }
 
 float safeAtan2(float y, float x) {
-    return (abs(x) < 1e-6 && abs(y) < 1e-6) ? 0.0 : atan2(y, x);
+    bool z = (abs(x) < 1e-6 && abs(y) < 1e-6);
+    return z ? 0.0 : atan2(y, z ? 1.0 : x);
 }
 
 float hash21(float2 p) {
@@ -1862,6 +1863,134 @@ float4 main(PSIn inp) : SV_Target {
 }
 )HLSL";
 
+// Scene 31: Arcane Reactor (Shadertoy fcBGzc by workingclasshacker)
+inline constexpr const char* kSceneArcaneReactor = R"HLSL(
+float3 reactorColorize(float t) {
+    return float3(0.5, 0.5, 0.9) + float3(0.5, 0.3, 0.2) * cos(6.28 * (float3(1.0, 1.0, 2.0) * t + float3(0.3, 0.1, 0.2)));
+}
+
+float sdReactorTorus(float3 p, float2 t) {
+    return length(float2(length(p.xz) - t.x, p.y)) - t.y;
+}
+
+float reactorShape(float3 p, float m, float b, float tHalf) {
+    float r = length(p.xy);
+    float a = safeAtan2(p.y, p.x) + tHalf * 0.2;
+    p.xy = sin(float2(cos(a), sin(a)) * r * (cos(20.0) + m * 2.0) + tHalf);
+
+    p.z = glmod(sin(p.z * 0.2), 3.0) - 0.5;
+    p.z += glmod(sin(p.z * 0.2), 6.0) - 0.5;
+    return sdReactorTorus(p, float2(1.0, 0.2 + b * 0.1)) - tanh(0.1 * sin(tHalf) * p.z);
+}
+
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uv = (2.0 * fragCoord - uRes) / max(uRes.y, 1.0);
+    float dO = length(uv);
+
+    float sBa = sampleSpec(0.03);
+    float sMi = sampleSpec(0.28);
+    float sHi = sampleSpec(0.76);
+    float ba = 0.55 * (sBa * sBa) + 0.45 * uAudio.x * uAudio.x;
+    float mi = 0.55 * (sMi * sMi) + 0.45 * uAudio.y * uAudio.y;
+    float hi = 0.55 * (sHi * sHi) + 0.45 * uAudio.z * uAudio.z;
+    float sig = uMeta.z;
+    ba += 0.18 * (1.0 - sig);
+    mi += 0.14 * (1.0 - sig);
+
+    float tAnim = uTime * 0.65 + uAudioTime * 0.35;
+    float tHalf = tAnim * 0.5;
+    float a = safeAtan2(uv.y, uv.x) + tAnim * 0.7;
+    float z = (0.5 + ba * 0.25) / -max(dO, 0.008) - tAnim * 0.4;
+    float phi = a * 3.0 + tan(clamp(glmod(z * 3.14159265 + 1.57, 3.14159265) - 1.57, -1.45, 1.45)) + mi * dO;
+    float th = z * 17.4 - cos(a * 3.0);
+
+    float sLo = -sin(ba);
+    float sHiEdge = max(atan(ba), sLo + 0.004);
+    float rx = invstep(sLo, sHiEdge, sin(glmod(th, 3.14159265)) * cos(phi));
+    float3 rd = float3(rx, sin(th) * sin(phi), cos(th));
+
+    float t = 0.0;
+    float4 acc = float4(0.0, 0.0, 0.0, 0.0);
+    for (int i = 0; i < 2; ++i) {
+        float3 p = t * rd;
+        p.z -= 4.0;
+        float d = reactorShape(p, mi, ba, tHalf);
+        float l = length(p.xy);
+        float3 c = reactorColorize(t * 0.1 + l * 0.5 + hi * 0.5) + hi * 2.0;
+        acc += (0.025 * ba + 0.012) / (l + 0.10 + hi) * float4(c, 1.0) * exp(-t * 0.25);
+        t += d * 0.6;
+        if (t > 5.0) break;
+    }
+
+    float3 col = tanh(acc.rgb * 2.8) * invstep(0.25, 2.5, dO) / max(2.0 * dO, 0.02);
+    col += invstep(0.0, 0.05, 2.0 * dO - 0.1) * float3(0.85, 0.96, 1.0);
+    col = tanh(col * (0.95 + 0.35 * uAudio.w));
+    return float4(col, 1.0);
+}
+)HLSL";
+
+// Scene 32: Radial Spectrum (Shadertoy NXVXDz by Gasodre)
+inline constexpr const char* kSceneRadialSpectrum = R"HLSL(
+float radialFft(float x) {
+    float e = 1.0 / 512.0;
+    return 0.25 * (sampleSpec(max(x - e, 0.004))
+                 + 2.0 * sampleSpec(x)
+                 + sampleSpec(min(x + e, 0.996)));
+}
+
+float sdRadialBox(float2 p, float2 b) {
+    float2 d = abs(p) - b;
+    return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
+}
+
+float3 radialPalette(float t) {
+    return 0.5 + 0.5 * cos(6.2831853 * (t + float3(0.00, 0.33, 0.67)));
+}
+
+float4 main(PSIn inp) : SV_Target {
+    float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
+    float2 uv = (2.0 * fragCoord - uRes) / max(uRes.y, 1.0);
+
+    float sig = uMeta.z;
+    float amp = clamp(0.42 * (radialFft(0.02) + radialFft(0.06) + radialFft(0.12) + radialFft(0.25)) * (0.55 + 0.55 * sig)
+                    + 0.28 * uAudio.x + 0.18 * uAudio.w, 0.0, 1.0);
+    uv += 0.008 * amp * float2(sin(uTime * 23.0), cos(uTime * 19.0));
+
+    float2 cell = floor(uv * 24.0);
+    float2 gv = frac(uv * 24.0) - 0.5;
+    float star = step(0.985, hash21(cell)) * invstep(0.0, 0.10, length(gv));
+    float3 col = float3(0.005, 0.008, 0.020);
+    col += star * radialPalette(hash21(cell) + uTime * 0.05) * (0.45 + 2.0 * amp);
+
+    float N = 72.0;
+    float ang = safeAtan2(uv.y, uv.x);
+    float id = clamp(floor((ang + 3.14159265) * N / 6.2831853), 0.0, N - 1.0);
+    float theta = (id + 0.5) * 6.2831853 / N - 3.14159265;
+    float2 dir = float2(cos(theta), sin(theta));
+    float2 q = float2(dot(uv, dir), dot(uv, float2(-dir.y, dir.x)));
+
+    float freqU = 0.01 + 0.49 * (id + 0.5) / N;
+    float idle = (0.14 + 0.08 * sin(id * 0.35 - uTime * 2.2)) * (1.0 - sig);
+    float audio = radialFft(freqU) * (0.75 + 0.45 * sig) + idle;
+    float radius = 0.33 + 0.04 * amp;
+    float height = 0.025 + 0.22 * pow(max(audio, 1e-4), 0.65);
+
+    float d = sdRadialBox(q - float2(radius + 0.035 + height * 0.5, 0.0),
+                          float2(height * 0.5, 0.004 + 0.004 * hash21(float2(id, 1.0))));
+    float bar = invstep(-0.002, 0.003, d);
+    float glow = exp(-45.0 * max(d, 0.0));
+    col += radialPalette(id / N + uTime * 0.12 + audio * 0.35) * (bar + 0.18 * glow);
+
+    float ringD = abs(length(uv) - radius) - (0.004 + 0.006 * amp);
+    float ring = invstep(-0.002, 0.003, ringD);
+    col += radialPalette(uTime * 0.12 + amp) * (ring + 0.18 * exp(-55.0 * max(ringD, 0.0)));
+
+    col = 1.0 - exp(-1.3 * col);
+    return float4(col, 1.0);
+}
+)HLSL";
+
 inline constexpr SceneDef kScenes[] = {
     { "Glow Cubes",       "Radial Glowing Wireframe Cube Wheel", kSceneGlowCubes },
     { "Monster Spectrum", "Wide Pink Mirrored EQ & Space Bokeh", kSceneMonsterSpectrum },
@@ -1893,6 +2022,8 @@ inline constexpr SceneDef kScenes[] = {
     { "Circular Dots",    "80-Dot Rainbow Circular Spectrum",    kSceneCircularDots },
     { "Spectrum Wheel",   "Segmented Cyan Radial FFT & Violet Ring", kSceneSpectrumWheel },
     { "Polyrhythm",       "21 Pentatonic Orbital Rings & Chimes",kScenePolyrhythm },
+    { "Arcane Reactor",   "Swirling Cyan Reactor & Stippled Rings", kSceneArcaneReactor },
+    { "Radial Spectrum",  "72-Bar Rainbow EQ Ring on Starry Sky",kSceneRadialSpectrum },
 };
 
 inline constexpr int kSceneCount = static_cast<int>(sizeof(kScenes) / sizeof(kScenes[0]));
