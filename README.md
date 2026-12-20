@@ -1,6 +1,6 @@
 # LiteViz
 
-An ultra-lightweight (~473 KB standalone `.exe`, zero external runtime dependencies) system audio visualizer for Windows.
+An ultra-lightweight (~481 KB standalone `.exe`, zero external runtime dependencies) system audio visualizer for Windows.
 
 LiteViz captures whatever audio is playing on your default Windows playback device via **WASAPI Loopback** (Spotify, YouTube, browsers, VLC, games, etc.) and renders **41 GPU-accelerated reactive shaders** in **Direct3D 11**. Designed to run smoothly when your PC is idle or alongside daily work, with minimal CPU/memory footprint and an optional 30 FPS Eco Mode.
 
@@ -24,7 +24,7 @@ Grab the latest standalone `liteviz.exe` from [Releases](https://github.com/arav
 
 - **System-Wide Audio Capture**: WASAPI loopback capture with a 2048-point Hann-windowed FFT, 64 logarithmic frequency bands, waveform capture, onset/beat detection, and automatic gain control (AGC).
 - **41 Built-In Visualizers**: From neon waveform mosaics, LED equalizers, MIDI pads, and polyrhythmic rings to volumetric fire, cosmic tunnels, and ambient night skies.
-- **Visual Settings Grid (`M` / `Tab` / Right-Click)**: Windows-style UI with live-rendered scene preview thumbnails so you can pick scenes at a glance, choose which scenes belong in Auto-Cycle, and tweak every option with automatic saving to `liteviz.ini`.
+- **Visual Settings Grid (`M` / `Tab` / Right-Click)**: Windows-style UI with live-rendered scene preview thumbnails so you can pick scenes at a glance, choose which scenes belong in Auto-Cycle, toggle **Random / Shuffle (`R`)** (enabled by default, plus one-click `Pick Random Viz Now`), and tweak every option with automatic saving to `liteviz.ini`.
 - **Flexible Display Modes**: Fullscreen (`F` / `F11` / Double-Click), borderless window (`B`), Always-on-Top (`T`), Eco Mode 30 FPS cap (`E`), Keep-Screen-Awake toggle (`K`), and auto-hiding HUD + cursor after 2.5 seconds of inactivity.
 
 ## Scenes
@@ -87,18 +87,20 @@ Optional command-line flags:
 | `-e`, `--eco` | Eco mode (30 FPS cap for minimal GPU/battery usage) |
 | `-s <1..41>`, `--scene <1..41>` | Start on a specific scene number |
 | `--no-auto` | Disable 30-second automatic scene cycling |
+| `--shuffle` / `--no-shuffle` | Enable (default) or disable random scene shuffling |
 
 ## Controls
 
 | Input | Action |
 | --- | --- |
 | `M` / `Tab` / Right-Click | Open/Close Settings Menu (or click `Settings [M]`) |
-| `Space` / `Right` / `Left` | Next / Previous scene |
+| `Space` / `Right` / `Left` | Next scene (random when Shuffle is ON) / Previous scene |
 | `1` – `9`, `0`, `-`, `=` | Jump directly to scenes 1–12 |
 | `F` / `F11` / Double-Click | Toggle fullscreen |
 | `B` | Toggle borderless window |
 | `T` | Toggle Always-on-Top |
 | `A` | Toggle Auto-Cycle |
+| `R` | Toggle Random / Shuffle mode |
 | `S` | Toggle Punchy / Chill audio smoothing |
 | `G` | Toggle Auto-Gain Control (AGC) |
 | `Up` / `Down` | Adjust audio sensitivity |

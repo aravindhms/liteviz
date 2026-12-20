@@ -204,6 +204,16 @@ void executeSettingsAction(AppState* app, SettingsActions::Type action, int para
         app->cfg.autoCycle = !app->cfg.autoCycle;
         app->sceneTimer = 0.0f;
         break;
+    case SettingsActions::ToggleShuffle:
+        app->cfg.shuffle = !app->cfg.shuffle;
+        app->sceneTimer = 0.0f;
+        break;
+    case SettingsActions::RandomizeNow: {
+        bool respectMask = (app->cfg.enabledAutoCount(kSceneCount) >= 2);
+        int randIdx = app->cfg.randomScene(app->cfg.sceneIdx, kSceneCount, respectMask);
+        selectScene(app, randIdx, false);
+        break;
+    }
     case SettingsActions::StepInterval: {
         int curIdx = 4;
         for (int i = 0; i < kIntervalStepCount; ++i) {
@@ -651,11 +661,12 @@ void renderFrame(AppState* app, float dt) {
             char line[256];
             std::snprintf(
                 line, sizeof(line),
-                "%s [%d/%d]  |  Auto:%s (%ds)  %s  Sens:%.2fx%s%s",
+                "%s [%d/%d]  |  Auto:%s (%ds%s)  %s  Sens:%.2fx%s%s",
                 kScenes[app->cfg.sceneIdx].name,
                 app->cfg.sceneIdx + 1, kSceneCount,
                 app->cfg.autoCycle ? "ON" : "OFF",
                 app->cfg.cycleSeconds,
+                app->cfg.shuffle ? ", Shuf" : "",
                 app->cfg.smoothMode ? "Chill" : "Punch",
                 app->cfg.sensitivity,
                 app->cfg.ecoMode ? "  ECO" : "",
@@ -701,6 +712,7 @@ void renderFrame(AppState* app, float dt) {
                 "B                     : Toggle Borderless window\n"
                 "T                     : Toggle Always-on-Top\n"
                 "A                     : Toggle Auto-cycle\n"
+                "R                     : Toggle Random / Shuffle mode\n"
                 "S                     : Toggle Punchy / Chill mode\n"
                 "G                     : Toggle Auto-Gain (AGC)\n"
                 "Up / Down             : Adjust sensitivity\n"
@@ -710,7 +722,7 @@ void renderFrame(AppState* app, float dt) {
                 "Esc / Q               : Exit Fullscreen / Quit";
             float scale = 0.88f;
             float tw = app->osd.measureWidth(helpText, scale);
-            float lineCount = 16.0f;
+            float lineCount = 17.0f;
             float th = lineCount * (app->osd.lineHeight(scale) + 4.0f * scale);
             float pad = 22.0f;
             float bx = (static_cast<float>(app->width) - (tw + pad * 2.0f)) * 0.5f;
@@ -901,7 +913,12 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case VK_SPACE:
         case VK_RIGHT:
-            selectScene(app, app->cfg.sceneIdx + 1);
+            if (app->cfg.shuffle) {
+                bool respectMask = (app->cfg.enabledAutoCount(kSceneCount) >= 2);
+                selectScene(app, app->cfg.randomScene(app->cfg.sceneIdx, kSceneCount, respectMask));
+            } else {
+                selectScene(app, app->cfg.sceneIdx + 1);
+            }
             saveConfig(app->cfg, kSceneCount);
             return 0;
         case VK_LEFT:
@@ -925,6 +942,13 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case 'A':
             app->cfg.autoCycle = !app->cfg.autoCycle;
             app->sceneTimer = 0.0f;
+            triggerOsd(app);
+            saveConfig(app->cfg, kSceneCount);
+            return 0;
+        case 'R':
+            app->cfg.shuffle = !app->cfg.shuffle;
+            app->sceneTimer = 0.0f;
+            triggerOsd(app);
             saveConfig(app->cfg, kSceneCount);
             return 0;
         case 'S':
@@ -1006,6 +1030,10 @@ void parseArgs(int argc, wchar_t** argv, AppState& app, bool& startFullscreen) {
             app.cfg.ecoMode = true;
         } else if (wcscmp(argv[i], L"--no-auto") == 0) {
             app.cfg.autoCycle = false;
+        } else if (wcscmp(argv[i], L"--shuffle") == 0) {
+            app.cfg.shuffle = true;
+        } else if (wcscmp(argv[i], L"--no-shuffle") == 0) {
+            app.cfg.shuffle = false;
         } else if ((wcscmp(argv[i], L"-s") == 0 || wcscmp(argv[i], L"--scene") == 0) && i + 1 < argc) {
             int n = _wtoi(argv[++i]);
             if (n >= 1 && n <= kSceneCount) app.cfg.sceneIdx = n - 1;

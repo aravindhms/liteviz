@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <random>
 #include <string>
 
 struct VizConfig {
@@ -15,6 +16,7 @@ struct VizConfig {
 
     int sceneIdx = 0;
     bool autoCycle = true;
+    bool shuffle = true;
     int cycleSeconds = 30;
     bool fadeTransitions = true;
     bool smoothMode = false;      // false = Punchy, true = Chill
@@ -40,8 +42,33 @@ struct VizConfig {
         return c;
     }
 
+    static std::mt19937& rng() {
+        static std::mt19937 gen([]() {
+            std::random_device rd;
+            return rd() ^ static_cast<unsigned int>(GetTickCount64());
+        }());
+        return gen;
+    }
+
+    int randomScene(int currentIdx, int totalScenes, bool respectAutoMask = true) const {
+        if (totalScenes <= 0) return 0;
+        int candidates[MAX_SCENES];
+        int count = 0;
+        int cur = ((currentIdx % totalScenes) + totalScenes) % totalScenes;
+        for (int i = 0; i < totalScenes && i < MAX_SCENES; ++i) {
+            if (respectAutoMask && !autoScenes[i]) continue;
+            if (i != cur) candidates[count++] = i;
+        }
+        if (count == 0) return cur;
+        std::uniform_int_distribution<int> dist(0, count - 1);
+        return candidates[dist(rng())];
+    }
+
     int nextAutoScene(int currentIdx, int totalScenes) const {
         if (totalScenes <= 0) return 0;
+        if (shuffle) {
+            return randomScene(currentIdx, totalScenes, true);
+        }
         for (int step = 1; step <= totalScenes; ++step) {
             int cand = (currentIdx + step) % totalScenes;
             if (cand < MAX_SCENES && autoScenes[cand]) return cand;
@@ -95,6 +122,8 @@ inline void loadConfig(VizConfig& cfg, int totalScenes) {
             cfg.sceneIdx = std::clamp(std::atoi(val), 0, std::max(0, totalScenes - 1));
         } else if (std::strcmp(key, "autoCycle") == 0) {
             cfg.autoCycle = toBool(val);
+        } else if (std::strcmp(key, "shuffle") == 0) {
+            cfg.shuffle = toBool(val);
         } else if (std::strcmp(key, "cycleSeconds") == 0) {
             cfg.cycleSeconds = std::clamp(std::atoi(val), 5, 300);
         } else if (std::strcmp(key, "fadeTransitions") == 0) {
@@ -135,6 +164,7 @@ inline void saveConfig(const VizConfig& cfg, int totalScenes) {
     std::fprintf(f, "[LiteViz]\n");
     std::fprintf(f, "sceneIdx=%d\n", cfg.sceneIdx);
     std::fprintf(f, "autoCycle=%d\n", cfg.autoCycle ? 1 : 0);
+    std::fprintf(f, "shuffle=%d\n", cfg.shuffle ? 1 : 0);
     std::fprintf(f, "cycleSeconds=%d\n", cfg.cycleSeconds);
     std::fprintf(f, "fadeTransitions=%d\n", cfg.fadeTransitions ? 1 : 0);
     std::fprintf(f, "smoothMode=%d\n", cfg.smoothMode ? 1 : 0);

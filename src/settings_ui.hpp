@@ -17,6 +17,8 @@ struct SettingsActions {
         SelectAllAuto,
         SelectOnlyCurrentAuto,
         ToggleAutoCycle,
+        ToggleShuffle,
+        RandomizeNow,
         StepInterval,
         ToggleTransition,
         ToggleSmoothMode,
@@ -51,7 +53,8 @@ public:
 
     static constexpr int kGridCols = 9;
     static constexpr int kGridRows = (kSceneCount + kGridCols - 1) / kGridCols;
-    static constexpr int kOptionCount = 12;
+    static constexpr int kOptRows = 7;
+    static constexpr int kOptionCount = kOptRows * 2;
     int totalRows() const { return kSceneCount + kOptionCount; }
 
     void moveSelectionVertical(int dy) {
@@ -65,20 +68,20 @@ public:
                 int cand = nextRow * kGridCols + col;
                 selectedRow = std::min(cand, kSceneCount - 1);
             } else {
-                selectedRow = kSceneCount + (col >= (kGridCols / 2) ? 6 : 0);
+                selectedRow = kSceneCount + (col >= (kGridCols / 2) ? kOptRows : 0);
             }
         } else {
             int opt = selectedRow - kSceneCount;
-            int col = opt / 6; // 0 or 1
-            int row = opt % 6;
+            int col = opt / kOptRows; // 0 or 1
+            int row = opt % kOptRows;
             int nextRow = row + dy;
             if (nextRow < 0) {
                 int baseRow = (kGridRows - 1) * kGridCols;
                 selectedRow = std::min(baseRow + (col == 0 ? 1 : (kGridCols - 1)), kSceneCount - 1);
-            } else if (nextRow >= 6) {
-                selectedRow = (col == 0) ? (kSceneCount + 6) : 0;
+            } else if (nextRow >= kOptRows) {
+                selectedRow = (col == 0) ? (kSceneCount + kOptRows) : 0;
             } else {
-                selectedRow = kSceneCount + col * 6 + nextRow;
+                selectedRow = kSceneCount + col * kOptRows + nextRow;
             }
         }
     }
@@ -95,14 +98,14 @@ public:
         }
         int opt = selectedRow - kSceneCount;
         // On steppers, Left/Right adjusts value; on toggles, Left/Right toggles or switches column
-        if (opt == 1 || opt == 5) {
+        if (opt == 2 || opt == 6) {
             getSelectedAction(dx, false, outAction, outParam);
             return true;
         }
-        int col = opt / 6;
-        int row = opt % 6;
+        int col = opt / kOptRows;
+        int row = opt % kOptRows;
         int nextCol = (col + (dx >= 0 ? 1 : 1)) % 2;
-        selectedRow = kSceneCount + nextCol * 6 + row;
+        selectedRow = kSceneCount + nextCol * kOptRows + row;
         return false;
     }
 
@@ -149,17 +152,19 @@ public:
         int opt = selectedRow - kSceneCount;
         switch (opt) {
         case 0: outAction = SettingsActions::ToggleAutoCycle; break;
-        case 1: outAction = SettingsActions::StepInterval; outParam = (dir == 0 ? 1 : dir); break;
-        case 2: outAction = SettingsActions::ToggleTransition; break;
-        case 3: outAction = SettingsActions::ToggleSmoothMode; break;
-        case 4: outAction = SettingsActions::ToggleAutoGain; break;
-        case 5: outAction = SettingsActions::StepSensitivity; outParam = (dir == 0 ? 1 : dir); break;
-        case 6: outAction = SettingsActions::ToggleBlackOnSilence; break;
-        case 7: outAction = SettingsActions::CycleDisplayMode; outParam = (dir == 0 ? 1 : dir); break;
-        case 8: outAction = SettingsActions::ToggleAlwaysOnTop; break;
-        case 9: outAction = SettingsActions::ToggleEcoMode; break;
-        case 10: outAction = SettingsActions::ToggleKeepAwake; break;
-        case 11: outAction = SettingsActions::ToggleOsdToast; break;
+        case 1: outAction = SettingsActions::ToggleShuffle; break;
+        case 2: outAction = SettingsActions::StepInterval; outParam = (dir == 0 ? 1 : dir); break;
+        case 3: outAction = SettingsActions::ToggleTransition; break;
+        case 4: outAction = SettingsActions::ToggleSmoothMode; break;
+        case 5: outAction = SettingsActions::ToggleAutoGain; break;
+        case 6: outAction = SettingsActions::StepSensitivity; outParam = (dir == 0 ? 1 : dir); break;
+        case 7: outAction = SettingsActions::ToggleBlackOnSilence; break;
+        case 8: outAction = SettingsActions::CycleDisplayMode; outParam = (dir == 0 ? 1 : dir); break;
+        case 9: outAction = SettingsActions::ToggleAlwaysOnTop; break;
+        case 10: outAction = SettingsActions::ToggleEcoMode; break;
+        case 11: outAction = SettingsActions::ToggleKeepAwake; break;
+        case 12: outAction = SettingsActions::ToggleOsdToast; break;
+        case 13: outAction = SettingsActions::RandomizeNow; break;
         default: break;
         }
     }
@@ -168,7 +173,7 @@ public:
         targets_.clear();
         if (!open) return;
 
-        float scale = std::min({ 0.57f, static_cast<float>(viewW) / 1380.0f, static_cast<float>(viewH) / 960.0f });
+        float scale = std::min({ 0.55f, static_cast<float>(viewW) / 1380.0f, static_cast<float>(viewH) / 990.0f });
         scale = std::clamp(scale, 0.38f, 0.66f);
 
         float adv = osd.charAdvance(scale);
@@ -190,7 +195,7 @@ public:
         float secHdrH = lh + 7.0f;
         float gridH = static_cast<float>(kGridRows) * cardH + static_cast<float>(kGridRows - 1) * cardGap;
         float optRowH = lh + 6.5f * (scale / 0.80f);
-        float optBlockH = 6.0f * optRowH;
+        float optBlockH = static_cast<float>(kOptRows) * optRowH;
         float footerH = lh + 13.0f;
 
         panelH_ = titleBarH + pad * 0.50f + secHdrH + gridH + pad * 0.55f + secHdrH + optBlockH + footerH + pad * 0.55f;
@@ -345,8 +350,8 @@ public:
 
         auto drawOptRow = [&](int optIdx, const char* label, const char* valStr,
                               SettingsActions::Type action, bool hasStepper) {
-            int col = optIdx / 6;
-            int row = optIdx % 6;
+            int col = optIdx / kOptRows;
+            int row = optIdx % kOptRows;
             int rIdx = kSceneCount + optIdx;
             float rx = cx + static_cast<float>(col) * (optColW + optColGap);
             float ry = curY + static_cast<float>(row) * optRowH;
@@ -393,18 +398,20 @@ public:
         const char* dispMode = isFullscreen ? "Fullscreen" : (cfg.borderless ? "Borderless" : "Windowed");
 
         drawOptRow(0,  "Auto-Cycle [A]",      cfg.autoCycle ? "ON" : "OFF",             SettingsActions::ToggleAutoCycle, false);
-        drawOptRow(1,  "Cycle Interval",      bufInt,                                   SettingsActions::StepInterval, true);
-        drawOptRow(2,  "Scene Transition",    cfg.fadeTransitions ? "Smooth Fade" : "Instant", SettingsActions::ToggleTransition, false);
-        drawOptRow(3,  "Audio Feel [S]",      cfg.smoothMode ? "Chill" : "Punchy",      SettingsActions::ToggleSmoothMode, false);
-        drawOptRow(4,  "Auto-Gain (AGC) [G]", cfg.autoGain ? "ON" : "OFF",              SettingsActions::ToggleAutoGain, false);
-        drawOptRow(5,  "Sensitivity",         bufSens,                                  SettingsActions::StepSensitivity, true);
+        drawOptRow(1,  "Random / Shuffle [R]", cfg.shuffle ? "ON" : "OFF",              SettingsActions::ToggleShuffle, false);
+        drawOptRow(2,  "Cycle Interval",      bufInt,                                   SettingsActions::StepInterval, true);
+        drawOptRow(3,  "Scene Transition",    cfg.fadeTransitions ? "Smooth Fade" : "Instant", SettingsActions::ToggleTransition, false);
+        drawOptRow(4,  "Audio Feel [S]",      cfg.smoothMode ? "Chill" : "Punchy",      SettingsActions::ToggleSmoothMode, false);
+        drawOptRow(5,  "Auto-Gain (AGC) [G]", cfg.autoGain ? "ON" : "OFF",              SettingsActions::ToggleAutoGain, false);
+        drawOptRow(6,  "Sensitivity",         bufSens,                                  SettingsActions::StepSensitivity, true);
 
-        drawOptRow(6,  "When Silent",         cfg.blackOnSilence ? "Fade Black" : "Calm Breath", SettingsActions::ToggleBlackOnSilence, false);
-        drawOptRow(7,  "Display Mode [F/B]",  dispMode,                                 SettingsActions::CycleDisplayMode, false);
-        drawOptRow(8,  "Always on Top [T]",   cfg.alwaysOnTop ? "ON" : "OFF",           SettingsActions::ToggleAlwaysOnTop, false);
-        drawOptRow(9,  "Eco Mode 30FPS [E]",  cfg.ecoMode ? "ON" : "OFF",               SettingsActions::ToggleEcoMode, false);
-        drawOptRow(10, "Keep Awake [K]",      cfg.keepAwake ? "ON" : "OFF",             SettingsActions::ToggleKeepAwake, false);
-        drawOptRow(11, "Scene Switch Toast",  cfg.showOsdToast ? "ON" : "OFF",          SettingsActions::ToggleOsdToast, false);
+        drawOptRow(7,  "When Silent",         cfg.blackOnSilence ? "Fade Black" : "Calm Breath", SettingsActions::ToggleBlackOnSilence, false);
+        drawOptRow(8,  "Display Mode [F/B]",  dispMode,                                 SettingsActions::CycleDisplayMode, false);
+        drawOptRow(9,  "Always on Top [T]",   cfg.alwaysOnTop ? "ON" : "OFF",           SettingsActions::ToggleAlwaysOnTop, false);
+        drawOptRow(10, "Eco Mode 30FPS [E]",  cfg.ecoMode ? "ON" : "OFF",               SettingsActions::ToggleEcoMode, false);
+        drawOptRow(11, "Keep Awake [K]",      cfg.keepAwake ? "ON" : "OFF",             SettingsActions::ToggleKeepAwake, false);
+        drawOptRow(12, "Scene Switch Toast",  cfg.showOsdToast ? "ON" : "OFF",          SettingsActions::ToggleOsdToast, false);
+        drawOptRow(13, "Pick Random Viz Now", "Shuffle!",                               SettingsActions::RandomizeNow, false);
 
         // Footer
         float footY = panelY_ + panelH_ - pad * 0.55f - lh;
