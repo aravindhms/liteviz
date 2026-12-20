@@ -221,21 +221,21 @@ float4 main(PSIn inp) : SV_Target {
         }
     }
 
-    float halfSpan = 0.88 * aspect;
+    float halfSpan = 1.0 * aspect;
     float uBar = (p.x / halfSpan) + 0.5;
 
     if (uBar >= 0.0 && uBar <= 1.0) {
-        float numBars = 68.0;
+        float numBars = 76.0;
         float barPos = uBar * numBars;
         float barId = floor(barPos);
         float barCell = abs(frac(barPos) - 0.5);
 
         float freqU = barId / (numBars - 1.0);
-        float sVal = sampleSpec(freqU * 0.94);
-        float sPeak = sampleSpecSlow(freqU * 0.94);
+        float sVal = sampleSpec(freqU * 0.90);
+        float sPeak = sampleSpecSlow(freqU * 0.90);
 
-        float idleWave = (0.038 + 0.022 * sin(freqU * 14.0 - uTime * 2.2)) * (1.0 - sig);
-        float barH = 0.028 + 0.27 * sVal + 0.07 * beat * (1.0 - freqU * 0.4) + idleWave;
+        float idleWave = (0.042 + 0.026 * sin(freqU * 14.0 - uTime * 2.2)) * (1.0 - sig);
+        float barH = 0.032 + 0.34 * sVal + 0.08 * beat * (1.0 - freqU * 0.35) + idleWave;
 
         float absY = abs(p.y);
         float centerGap = smoothstep(0.002, 0.006, absY);
@@ -243,7 +243,7 @@ float4 main(PSIn inp) : SV_Target {
         float segMask = 0.82 + 0.18 * smoothstep(-0.2, 0.5, sin(absY * 220.0));
 
         float body = invstep(barH - 0.004, barH + 0.006, absY) * horizMask * centerGap * segMask;
-        float peakGlow = exp(-abs(absY - (0.028 + 0.27 * sPeak + idleWave)) * 50.0) * horizMask * (0.28 + 0.72 * sig);
+        float peakGlow = exp(-abs(absY - (0.032 + 0.34 * sPeak + idleWave)) * 50.0) * horizMask * (0.28 + 0.72 * sig);
         float halo = exp(-max(absY - barH, 0.0) * 16.0) * invstep(0.0, barH + 0.18, absY) * (0.28 + 0.65 * sVal);
 
         float3 pinkCore = lerp(float3(1.0, 0.12, 0.58), float3(1.0, 0.55, 0.88), clamp(sVal * 0.75 + bass * 0.25, 0.0, 1.0));
@@ -274,11 +274,11 @@ float4 main(PSIn inp) : SV_Target {
     float gap = 0.018;
     if (absY > gap) {
         float y = absY - gap;
-        float span = 0.72 * aspect;
+        float span = 1.0 * aspect;
         float ux = (p.x / span) + 0.5;
 
         if (ux >= 0.0 && ux <= 1.0) {
-            float numLanes = 24.0;
+            float numLanes = 32.0;
             float lanePos = ux * numLanes;
             float baseLane = floor(lanePos);
 
@@ -299,7 +299,7 @@ float4 main(PSIn inp) : SV_Target {
                 float intensity = clamp(peak * sig + idle, 0.0, 1.45);
 
                 if (intensity > 0.02) {
-                    float height = 0.04 + 0.36 * intensity + 0.06 * beat * intensity;
+                    float height = 0.06 + 0.42 * intensity + 0.08 * beat * intensity;
                     float vertFade = exp(-y / max(height * 0.55, 0.03)) * invstep(height * 1.2, height * 2.2, y);
                     float coreBeam = exp(-dx * dx * 44.0) * vertFade;
                     float softHalo = exp(-dx * dx * 12.0) * exp(-y / max(height * 0.72, 0.04)) * invstep(height * 1.4, height * 2.6, y);
@@ -496,7 +496,7 @@ float segDist(float2 p, float2 a, float2 b) {
 float2 bouncePt(float t, float sx, float sy, float px, float py, float aspect) {
     float x = abs(frac(t * sx + px) * 2.0 - 1.0) * 2.0 - 1.0;
     float y = abs(frac(t * sy + py) * 2.0 - 1.0) * 2.0 - 1.0;
-    return float2(x * 0.44 * aspect, y * 0.42);
+    return float2(x * 0.49 * aspect, y * 0.48);
 }
 
 float4 main(PSIn inp) : SV_Target {
@@ -620,31 +620,30 @@ float4 main(PSIn inp) : SV_Target {
     float symU = abs(uv.x * 2.0 - 1.0);
     float sVal = 0.60 * sampleSpec(clamp(symU * 0.92, 0.02, 0.96))
                + 0.40 * sampleSpec(clamp(uv.x * 0.92, 0.02, 0.96));
-    float flameH = 0.16 + 0.30 * sVal + 0.10 * bass + 0.10 * beat + 0.04 * (1.0 - sig);
-    float vertProfile = exp(-pow(max(p.y / max(flameH, 0.05), 1e-4), 1.35) * 2.15);
+    float flameH = 0.24 + 0.42 * sVal + 0.12 * bass + 0.12 * beat + 0.06 * (1.0 - sig);
+    float vertProfile = exp(-pow(max(p.y / max(flameH, 0.05), 1e-4), 1.30) * 1.90);
 
     float3 col = float3(0.0, 0.0, 0.0);
-    if (vertProfile > 0.015 && uv.x > 0.002 && uv.x < 0.998) {
+    if (vertProfile > 0.012) {
         float flow = uAudioTime * 2.0 + uTime * 2.5;
-        float2 fp = float2(p.x * 5.6, p.y * 5.2 - flow);
+        float2 fp = float2(p.x * 5.6, p.y * 5.0 - flow);
         float2 q = float2(fbm(fp), fbm(fp + float2(4.1, 8.3)));
         float turb = fbm(fp + 2.1 * q);
 
-        float flameWisp = smoothstep(0.36, 0.80, turb);
-        float baseBed = exp(-p.y * 34.0) * (0.28 + 0.30 * bass + 0.22 * beat) * (0.45 + 0.55 * turb);
-        float temp = vertProfile * flameWisp * (1.25 + 0.85 * sVal + 0.55 * beat) + baseBed;
+        float flameWisp = smoothstep(0.34, 0.80, turb);
+        float baseBed = exp(-p.y * 28.0) * (0.30 + 0.32 * bass + 0.22 * beat) * (0.45 + 0.55 * turb);
+        float temp = vertProfile * flameWisp * (1.30 + 0.90 * sVal + 0.55 * beat) + baseBed;
 
-        if (p.y > 0.05 && p.y < 0.55) {
+        if (p.y > 0.04 && p.y < 0.85) {
             float2 ep = float2(p.x * 22.0, p.y * 22.0 - flow * 2.4) + q * 1.6;
             float sparkN = vnoise(ep);
-            float sparks = smoothstep(0.87, 0.97, sparkN) * exp(-p.y * 2.8) * smoothstep(0.06, 0.20, p.y);
-            temp += sparks * (0.50 + 0.80 * treble + 0.50 * beat);
+            float sparks = smoothstep(0.86, 0.97, sparkN) * exp(-p.y * 1.8) * smoothstep(0.05, 0.18, p.y);
+            temp += sparks * (0.55 + 0.85 * treble + 0.50 * beat);
         }
 
-        temp *= smoothstep(0.0, 0.05, uv.x) * invstep(0.95, 1.0, uv.x);
         col = fireBlackbody(temp);
     }
-    col += float3(0.14, 0.02, 0.00) * exp(-p.y * 7.0) * (0.20 + 0.35 * mid + 0.25 * bass);
+    col += float3(0.14, 0.02, 0.00) * exp(-p.y * 4.2) * (0.22 + 0.38 * mid + 0.25 * bass);
     col = col / (1.0 + col * 0.25);
     return float4(col, 1.0);
 }
@@ -919,8 +918,8 @@ float4 main(PSIn inp) : SV_Target {
         float wVal = sampleWave(u0);
 
         float t = uAudioTime * 0.85 + uTime * 0.45;
-        float yTop = 0.24 + 0.16 * sin(u0 * 9.0 + t) + 0.12 * sVal + 0.06 * beat;
-        float yBot = -0.22 + 0.14 * cos(u0 * 7.0 - t * 0.8) + 0.10 * wVal * sig - 0.08 * bass;
+        float yTop = 0.36 + 0.14 * sin(u0 * 9.0 + t) + 0.12 * sVal + 0.06 * beat;
+        float yBot = -0.34 + 0.13 * cos(u0 * 7.0 - t * 0.8) + 0.10 * wVal * sig - 0.08 * bass;
         float tilt = 0.12 * sin(u0 * 11.0 + t * 1.1) * (0.4 + 0.8 * mid);
 
         float tY = clamp((p.y - yBot) / max(yTop - yBot, 0.05), 0.0, 1.0);
@@ -1075,12 +1074,12 @@ float4 main(PSIn inp) : SV_Target {
     float blockMask = invstep(0.32, 0.44, cf.x) * invstep(0.28, 0.42, cf.y);
 
     float freqU = colId / (cols - 1.0);
-    float sVal = sampleSpec(clamp(freqU * 0.94, 0.01, 0.98));
-    float sSlow = sampleSpecSlow(clamp(freqU * 0.94, 0.01, 0.98));
+    float sVal = sampleSpec(clamp(freqU * 0.82, 0.01, 0.96));
+    float sSlow = sampleSpecSlow(clamp(freqU * 0.82, 0.01, 0.96));
 
-    float idleWave = (0.08 + 0.05 * sin(freqU * 10.0 - uTime * 2.0)) * (1.0 - sig);
-    float hInst = clamp(0.06 + 0.48 * sVal + 0.08 * beat * (1.0 - freqU * 0.5) + idleWave, 0.0, 0.92);
-    float hPeak = clamp(0.06 + 0.52 * sSlow + 0.08 * beat * (1.0 - freqU * 0.5) + idleWave, 0.0, 0.95);
+    float idleWave = (0.12 + 0.08 * sin(freqU * 10.0 - uTime * 2.0)) * (1.0 - sig);
+    float hInst = clamp(0.08 + 0.68 * sVal + 0.10 * beat * (1.0 - freqU * 0.4) + idleWave, 0.0, 0.94);
+    float hPeak = clamp(0.08 + 0.72 * sSlow + 0.10 * beat * (1.0 - freqU * 0.4) + idleWave, 0.0, 0.97);
 
     float cellY = (rowId + 0.5) / rows;
 
@@ -1119,12 +1118,12 @@ float4 main(PSIn inp) : SV_Target {
     float blockMask = invstep(0.32, 0.44, cf.x) * invstep(0.28, 0.42, cf.y);
 
     float freqU = colId / (cols - 1.0);
-    float sVal = sampleSpec(clamp(freqU * 0.94, 0.01, 0.98));
-    float sSlow = sampleSpecSlow(clamp(freqU * 0.94, 0.01, 0.98));
+    float sVal = sampleSpec(clamp(freqU * 0.82, 0.01, 0.96));
+    float sSlow = sampleSpecSlow(clamp(freqU * 0.82, 0.01, 0.96));
 
-    float idleWave = (0.08 + 0.05 * sin(freqU * 10.0 - uTime * 2.0)) * (1.0 - sig);
-    float hInst = clamp(0.06 + 0.50 * sVal + 0.08 * beat * (1.0 - freqU * 0.5) + idleWave, 0.0, 0.92);
-    float hPeak = clamp(0.06 + 0.54 * sSlow + 0.08 * beat * (1.0 - freqU * 0.5) + idleWave, 0.0, 0.95);
+    float idleWave = (0.12 + 0.08 * sin(freqU * 10.0 - uTime * 2.0)) * (1.0 - sig);
+    float hInst = clamp(0.08 + 0.70 * sVal + 0.10 * beat * (1.0 - freqU * 0.4) + idleWave, 0.0, 0.94);
+    float hPeak = clamp(0.08 + 0.74 * sSlow + 0.10 * beat * (1.0 - freqU * 0.4) + idleWave, 0.0, 0.97);
 
     float cellY = (rowId + 0.5) / rows;
     float rowStep = 1.0 / rows;
@@ -1499,8 +1498,8 @@ float4 main(PSIn inp) : SV_Target {
     c *= grid * 1.85;
     c = lerp(bgmesh, c, smoothstep(0.05, 1.0, length(c)));
 
-    // Retro TV vignette + mild scan grain
-    c *= pow(max(16.0 * p.x * p.y * (1.0 - p.x) * (1.0 - p.y), 1e-5), 0.35);
+    // Retro TV vignette + mild scan grain (gentle corner shade so full screen stays active)
+    c *= 0.74 + 0.26 * pow(max(16.0 * p.x * p.y * (1.0 - p.x) * (1.0 - p.y), 1e-5), 0.22);
     c *= 1.0 - 0.16 * sqrt(max(hash21(floor(fragCoord * 0.5) + floor(uTime * 24.0)), 1e-5));
     c = c / (1.0 + c * 0.20);
     return float4(c, 1.0);
@@ -1564,11 +1563,11 @@ float4 main(PSIn inp) : SV_Target {
     // Resolution-independent crisp vertical rainbow pinstripe bars (~84 bars across width)
     float stripe = invstep(0.26, 0.42, abs(frac(uv.x * 84.0) - 0.5));
 
-    float arch = abs(uv.x - 0.5) + 0.9;
-    float freqU = clamp(uv.x * 0.72 + 0.05, 0.01, 0.96);
-    float idle = (0.14 + 0.06 * sin(uv.x * 11.0 - uTime * 2.0)) * (1.0 - sig);
-    float fInst = sampleSpec(freqU) * (0.72 + 0.45 * sig + 0.22 * beat) + idle;
-    float fSlow = sampleSpecSlow(freqU) * (0.72 + 0.45 * sig + 0.22 * beat) + idle;
+    float arch = 0.60 * abs(uv.x - 0.5) + 0.82;
+    float freqU = clamp(uv.x * 0.68 + 0.04, 0.01, 0.92);
+    float idle = (0.16 + 0.07 * sin(uv.x * 11.0 - uTime * 2.0)) * (1.0 - sig);
+    float fInst = sampleSpec(freqU) * (0.92 + 0.55 * sig + 0.26 * beat) + idle;
+    float fSlow = sampleSpecSlow(freqU) * (0.92 + 0.55 * sig + 0.26 * beat) + idle;
 
     float archY = uv.y * arch;
     float inBar = invstep(fInst - 0.012, fInst + 0.005, archY);
@@ -2043,7 +2042,7 @@ float4 main(PSIn inp) : SV_Target {
                     + ((baseCol * dataPulse * (2.6 + 1.4 * sVal * sig)
                       + float3(1.0, 1.0, 1.0) * hotSpot * (2.0 + 1.5 * treble + beat)) * wireMask);
 
-    float distFade = smoothstep(0.04, 0.20, r) * invstep(0.70, 1.60, r);
+    float distFade = smoothstep(0.04, 0.20, r) * invstep(1.10, 2.25, r);
     float fiberMask = clamp(wireMask + rimGlow, 0.0, 1.0) * distFade;
     float3 backCol = float3(0.008, 0.016, 0.032) * exp(-r * 1.4) * (0.5 + 0.7 * bass);
     float3 col = lerp(backCol, fiberCol, fiberMask);
@@ -2068,31 +2067,32 @@ float4 main(PSIn inp) : SV_Target {
     float beat = uAudio.w;
     float sig = uMeta.z;
 
-    float fGrid = 8.0;
-    float margin = 0.68;
-    float fitFactor = min(uRes.x / (fGrid + margin * 2.0 + 1.0), uRes.y / (fGrid + margin * 2.0 + 1.0)) * 0.90;
+    float cols = max(8.0, floor(8.0 * uRes.x / max(uRes.y, 1.0) + 0.5));
+    float rows = 8.0;
+    float margin = 0.50;
+    float fitFactor = min(uRes.x / (cols + margin * 2.0 + 0.25), uRes.y / (rows + margin * 2.0 + 0.25)) * 0.98;
     float2 gp = p / max(fitFactor, 1.0);
 
-    float2 matExt = float2(4.0, 4.0);
+    float2 matExt = float2(cols * 0.5, rows * 0.5);
     float2 outerHalf = matExt + float2(margin, margin);
     float lightRad = 0.32 * 6.2831853;
     float2 lightDir = float2(cos(lightRad), sin(lightRad));
 
-    float dOuter = sdPadRoundedBox(gp, outerHalf, 0.5);
-    float dTray = sdPadRoundedBox(gp, matExt + float2(0.12, 0.12), 0.15);
-    float dShadow = sdPadRoundedBox(gp + lightDir * 0.19, outerHalf, 0.55);
+    float dOuter = sdPadRoundedBox(gp, outerHalf, 0.45);
+    float dTray = sdPadRoundedBox(gp, matExt + float2(0.10, 0.10), 0.15);
+    float dShadow = sdPadRoundedBox(gp + lightDir * 0.19, outerHalf, 0.50);
     float shadowDim = 1.0 - (1.0 - smoothstep(0.0, 0.42, dShadow)) * 0.24;
 
     float3 col = float3(0.014, 0.016, 0.022) * shadowDim;
 
     if (dOuter < 0.0) {
         float eps = 0.05;
-        float dR = sdPadRoundedBox(gp + float2(eps, 0.0), outerHalf, 0.5);
-        float dU = sdPadRoundedBox(gp + float2(0.0, eps), outerHalf, 0.5);
+        float dR = sdPadRoundedBox(gp + float2(eps, 0.0), outerHalf, 0.45);
+        float dU = sdPadRoundedBox(gp + float2(0.0, eps), outerHalf, 0.45);
         float2 norm2D = normalize(float2(dR - dOuter, dU - dOuter) + 0.0001);
         float diffuse = clamp(dot(norm2D, lightDir) * 0.5 + 0.5, 0.0, 1.0);
 
-        float bevelFactor = clamp(-dOuter / 0.45, 0.0, 1.0);
+        float bevelFactor = clamp(-dOuter / 0.40, 0.0, 1.0);
         float bevelShade = lerp(diffuse * 1.37, 1.0, smoothstep(0.0, 1.0, bevelFactor));
         float trayLip = smoothstep(-0.25, 0.0, dTray);
         float trayShadow = smoothstep(0.0, 0.35, -dTray);
@@ -2109,17 +2109,19 @@ float4 main(PSIn inp) : SV_Target {
     }
 
     float2 gUV = gp + matExt;
-    if (gUV.x >= 0.0 && gUV.x < fGrid && gUV.y >= 0.0 && gUV.y < fGrid) {
+    if (gUV.x >= 0.0 && gUV.x < cols && gUV.y >= 0.0 && gUV.y < rows) {
         float2 cellIdx = floor(gUV);
         float2 cellUV = frac(gUV) - 0.5;
 
-        // 4-way quadrant mirror lookup matching ZGE MIDI Pad Matrix
-        float2 lIdx = cellIdx;
-        if (lIdx.x >= 4.0) lIdx.x = 7.0 - lIdx.x;
-        if (lIdx.y >= 4.0) lIdx.y = 7.0 - lIdx.y;
-
-        float ringDepth = min(min(lIdx.x, 7.0 - lIdx.x), min(lIdx.y, 7.0 - lIdx.y));
-        float2 normCoord = lIdx / 7.0;
+        // 4-way symmetric mirror lookup across responsive widescreen pad matrix
+        float2 lIdx = float2(
+            min(cellIdx.x, (cols - 1.0) - cellIdx.x),
+            min(cellIdx.y, (rows - 1.0) - cellIdx.y)
+        );
+        float halfC = max((cols - 1.0) * 0.5, 1.0);
+        float halfR = max((rows - 1.0) * 0.5, 1.0);
+        float ringDepth = min(lIdx.x, lIdx.y);
+        float2 normCoord = float2(lIdx.x / halfC, lIdx.y / halfR) * 0.5;
         float patRad = frac(length(normCoord - 0.5) * 1.8);
         float patPerim = frac(0.5 * (normCoord.x + normCoord.y) + ringDepth * 0.15);
         float finalNorm = frac(lerp(patPerim, patRad, 0.5));
@@ -2201,9 +2203,9 @@ float4 main(PSIn inp) : SV_Target {
     col += float3(0.75, 1.00, 0.84) * traceCore * 0.70;
     col += float3(0.85, 1.00, 0.92) * headFlare * (0.65 + 0.55 * beat);
 
-    // CRT rounded tube vignette
+    // Soft CRT corner vignette
     float2 vig = uv - 0.5;
-    col *= clamp(1.0 - dot(vig, vig) * 0.95, 0.0, 1.0);
+    col *= clamp(1.0 - dot(vig, vig) * 0.38, 0.0, 1.0);
     col = col / (1.0 + col * 0.25);
     return float4(col, 1.0);
 }
@@ -2212,7 +2214,7 @@ float4 main(PSIn inp) : SV_Target {
 // Scene 36: PolarVisualizer (Shadertoy 4lySzy by Lallis)
 inline constexpr const char* kScenePolarVisualizer = R"HLSL(
 float3 drawPolarBands(float2 uv, float sig, float beat) {
-    float2 p = 2.0 * uv - 1.0;
+    float2 p = (2.0 * uv - 1.0) * 0.78;
     p.x *= uRes.x / max(uRes.y, 1.0);
 
     float rad = length(p);
@@ -2223,11 +2225,11 @@ float3 drawPolarBands(float2 uv, float sig, float beat) {
     float nBands = 32.0;
     float i = floor(rad * nBands);
     float f = frac(rad * nBands);
-    float band = i / nBands;
+    float band = i / max(nBands * 1.22, 1.0);
     band = band * band * band * 0.95 + 0.02;
 
     float s = 0.0;
-    if (rad < 1.0) {
+    if (rad < 1.28) {
         float sp = sampleSpec(clamp(band, 0.01, 0.97));
         float idle = (0.28 + 0.20 * sin(i * 0.45 - uTime * 2.2)) * (1.0 - sig);
         s = clamp(sp * (0.78 + 0.48 * sig + 0.22 * beat) + idle, 0.0, 1.05);
@@ -2255,15 +2257,15 @@ float4 main(PSIn inp) : SV_Target {
     float beat = uAudio.w;
     float sig = uMeta.z;
 
-    float2 p = float2(uv.x, uv.y + 0.2);
+    float2 p = float2(uv.x, uv.y + 0.14);
     float3 col = drawPolarBands(p, sig, beat);
 
-    // 2-tap stage floor reflection + circular ambient floor glow
+    // 2-tap stage floor reflection + full-width ambient floor glow
     float3 ref = 0.5 * (drawPolarBands(float2(p.x + 0.004, 1.0 - p.y), sig, beat)
                       + drawPolarBands(float2(p.x - 0.004, 1.0 - p.y), sig, beat));
-    float plBg = 0.06 * invstep(0.0, 1.0, length(p * 2.0 - 1.0)) * smoothstep(0.5, 0.65, 1.0 - uv.y);
-    col += float3(0.05, 0.14, 0.22) * plBg * (0.6 + 0.6 * uAudio.x);
-    col += ref * smoothstep(0.125, 1.6125, p.y) * 0.65;
+    float plBg = 0.09 * exp(-length(float2((uv.x - 0.5) * 1.1, uv.y - 0.25)) * 1.35) * smoothstep(0.35, 0.65, 1.0 - uv.y);
+    col += float3(0.06, 0.16, 0.26) * plBg * (0.6 + 0.6 * uAudio.x);
+    col += ref * smoothstep(0.125, 1.45, p.y) * 0.65;
 
     col = clamp(col, 0.0, 1.0);
     return float4(col, 1.0);
@@ -2280,7 +2282,7 @@ float4 main(PSIn inp) : SV_Target {
     float sig = uMeta.z;
 
     float antiAlias = 1.4142135 / max(uRes.y, 1.0);
-    float aspectScale = 0.90 * uRes.x / max(uRes.y, 1.0);
+    float aspectScale = 1.0 * uRes.x / max(uRes.y, 1.0);
     float yOffset = 0.33;
 
     float3 col = float3(0.0, 0.0, 0.0);
@@ -2378,7 +2380,7 @@ float pulseShatter(float2 p, float energy) {
 
 float4 main(PSIn inp) : SV_Target {
     float2 fragCoord = float2(inp.pos.x, uRes.y - inp.pos.y);
-    float2 uv = (2.0 * fragCoord - uRes) / max(uRes.x, uRes.y);
+    float2 uv = (2.0 * fragCoord - uRes) / max(uRes.y, 1.0);
 
     float bass = uAudio.x;
     float mid = uAudio.y;
@@ -2411,7 +2413,7 @@ float4 main(PSIn inp) : SV_Target {
     float hue = t * 0.1 + r * 0.4 + mid * 0.35 + sh * 0.2;
     float3 col = (0.5 + 0.5 * cos(6.2831853 * (hue + float3(0.0, 0.33, 0.67)))) * energy * 2.2;
     col += float3(0.025, 0.035, 0.055);
-    col *= invstep(0.30, 1.10, r);
+    col *= invstep(1.25, 2.35, r) * 0.65 + 0.35;
     col = col / (1.0 + col * 0.28);
     return float4(col, 1.0);
 }
