@@ -1,8 +1,8 @@
 # LiteViz
 
-An ultra-lightweight (~481 KB standalone `.exe`, zero external runtime dependencies) system audio visualizer for Windows.
+An ultra-lightweight (~524 KB standalone `.exe`, zero external runtime dependencies) system audio visualizer for Windows.
 
-LiteViz captures whatever audio is playing on your default Windows playback device via **WASAPI Loopback** (Spotify, YouTube, browsers, VLC, games, etc.) and renders **41 GPU-accelerated reactive shaders** in **Direct3D 11**. Designed to run smoothly when your PC is idle or alongside daily work, with minimal CPU/memory footprint and an optional 30 FPS Eco Mode.
+LiteViz captures whatever audio is playing on your default Windows playback device via **WASAPI Loopback** (Spotify, YouTube, browsers, VLC, games, etc.) and renders **55 GPU-accelerated reactive shaders** in **Direct3D 11**. Designed to run smoothly when your PC is idle or alongside daily work, with minimal CPU/memory footprint and an optional 30 FPS Eco Mode.
 
 ## Download
 
@@ -10,7 +10,7 @@ Grab the latest standalone `liteviz.exe` from [Releases](https://github.com/arav
 
 ## Screenshots
 
-### Visual Settings & 41-Scene Selector (`M` / `Tab`)
+### Visual Settings & 55-Scene Selector (`M` / `Tab`)
 ![LiteViz Settings UI](assets/settings.png)
 
 ### Visualizer Gallery
@@ -23,7 +23,7 @@ Grab the latest standalone `liteviz.exe` from [Releases](https://github.com/arav
 ## Features
 
 - **System-Wide Audio Capture**: WASAPI loopback capture with a 2048-point Hann-windowed FFT, 64 logarithmic frequency bands, waveform capture, onset/beat detection, and automatic gain control (AGC).
-- **41 Built-In Visualizers**: From neon waveform mosaics, LED equalizers, MIDI pads, and polyrhythmic rings to volumetric fire, cosmic tunnels, and ambient night skies.
+- **55 Built-In Visualizers**: From neon waveform mosaics, LED equalizers, MIDI pads, and polyrhythmic rings to volumetric fire, cosmic tunnels, fractal grids, and ambient night skies.
 - **Visual Settings Grid (`M` / `Tab` / Right-Click)**: Windows-style UI with live-rendered scene preview thumbnails so you can pick scenes at a glance, choose which scenes belong in Auto-Cycle, toggle **Random / Shuffle (`R`)** (enabled by default, plus one-click `Pick Random Viz Now`), and tweak every option with automatic saving to `liteviz.ini`.
 - **Flexible Display Modes**: Fullscreen (`F` / `F11` / Double-Click), borderless window (`B`), Always-on-Top (`T`), Eco Mode 30 FPS cap (`E`), Keep-Screen-Awake toggle (`K`), and auto-hiding HUD + cursor after 2.5 seconds of inactivity.
 
@@ -70,6 +70,20 @@ Grab the latest standalone `liteviz.exe` from [Releases](https://github.com/arav
 39. **Neon Pulse** — Kaleidoscopic shape-morphing mandala with ribbons and shatter rings
 40. **Radial Vortex** — 30 concentric segmented rainbow equalizer cones inside cosmic noise mist
 41. **Losange Fractal** — Recursive rotating glowing diamond tiling
+42. **Neon Ring EQ** — Radial dashed cyan-to-pink neon ring with sweeping orbit arc
+43. **Jellify** — Liquid 10-fold kaleidoscopic warping neon orbs
+44. **Cyber HUD Ring** — Orbiting frosted-glass dual telemetry ring over deep space
+45. **Singularity Bars** — Gravity-warped inward starfield with 48-bar FFT event horizon
+46. **Spectral Mosaic** — Palette-shifted symmetrical kaleidoscopic FFT grid
+47. **LED Matrix** — Full-screen glowing rainbow circular LED equalizer dots
+48. **Fractal Beat Grid** — 3D raymarched folding box lattice with beat strobe waves
+49. **Snowflake Fractal** — Koch snowflake fractal contour with radial spectral glow
+50. **Polar Wave Scope** — Polar FFT starburst with glowing oscilloscope overlay
+51. **HexaFFT** — Layered multi-scale hexagonal tiling modulated by FFT bands
+52. **Cyan Gold Ring** — Rotating 32-bar cyan, rose, and gold sunburst spectrum
+53. **Prism Singularity** — 8-scene audio-reactive tunnel and kaleidoscope medley
+54. **Infernal Spectrum** — 128-bar blazing fire-gradient equalizer with peak dots
+55. **Polar Ring Scope** — Split rainbow FFT and inner waveform contour ring
 
 ## Usage & CLI Flags
 
@@ -85,7 +99,7 @@ Optional command-line flags:
 | `-b`, `--borderless` | Start in borderless window mode |
 | `-t`, `--top` | Keep window always on top |
 | `-e`, `--eco` | Eco mode (30 FPS cap for minimal GPU/battery usage) |
-| `-s <1..41>`, `--scene <1..41>` | Start on a specific scene number |
+| `-s <1..55>`, `--scene <1..55>` | Start on a specific scene number |
 | `--no-auto` | Disable 30-second automatic scene cycling |
 | `--shuffle` / `--no-shuffle` | Enable (default) or disable random scene shuffling |
 
@@ -121,4 +135,4 @@ build.bat
 
 ## Acknowledgments
 
-Built with native Win32, Direct3D 11, DXGI, and WASAPI. Scenes 23–41 incorporate HLSL adaptations inspired by community Shadertoy visualizers (`lsdGR8`, `XsGBzK`, `4tS3W3`, `lsffWX`, `MsBXRK`, `ldKSDh`, `wsjXzD`, `XXjXzz`, `fcBGzc`, `NXVXDz`, `33yyDd`, `NcdXW4`, `XfVyDK`, `4lySzy`, `W3y3Wy`, `tlf3R8`, `33dfzr`, `lcjBzt`, `dlfcWS`).
+Built with native Win32, Direct3D 11, DXGI, and WASAPI. Scenes 23–55 incorporate HLSL adaptations inspired by community Shadertoy visualizers (`lsdGR8`, `XsGBzK`, `4tS3W3`, `lsffWX`, `MsBXRK`, `ldKSDh`, `wsjXzD`, `XXjXzz`, `fcBGzc`, `NXVXDz`, `33yyDd`, `NcdXW4`, `XfVyDK`, `4lySzy`, `W3y3Wy`, `tlf3R8`, `33dfzr`, `lcjBzt`, `dlfcWS`, `f3jSDV`, `4fVcDK`, `sXtSDS`, `wXfcDl`, `fcyGRV`, `dtlfDl`, `NttSRS`, `msVBRc`, `4sKBDW`, `3tsczj`, `tccXR2`, `fXV3zd`, `WfyczG`, `WXGBDm`).

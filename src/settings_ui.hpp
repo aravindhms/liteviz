@@ -51,7 +51,7 @@ public:
     int selectedRow = 0; // 0..kSceneCount-1 = viz cards, kSceneCount..totalRows-1 = options
     int hoverTargetIdx = -1;
 
-    static constexpr int kGridCols = 9;
+    static constexpr int kGridCols = 11;
     static constexpr int kGridRows = (kSceneCount + kGridCols - 1) / kGridCols;
     static constexpr int kOptRows = 7;
     static constexpr int kOptionCount = kOptRows * 2;
@@ -173,16 +173,16 @@ public:
         targets_.clear();
         if (!open) return;
 
-        float scale = std::min({ 0.55f, static_cast<float>(viewW) / 1380.0f, static_cast<float>(viewH) / 990.0f });
+        float scale = std::min({ 0.53f, static_cast<float>(viewW) / 1450.0f, static_cast<float>(viewH) / 990.0f });
         scale = std::clamp(scale, 0.38f, 0.66f);
 
         float adv = osd.charAdvance(scale);
         float lh = osd.lineHeight(scale);
         float pad = 12.0f * (scale / 0.80f);
 
-        // Windows-style window dimensions (9x5 screenshot grid for up to 45 scenes)
-        float cardGap = 6.0f * (scale / 0.80f);
-        float cardW = 148.0f * (scale / 0.80f);
+        // Windows-style window dimensions (11x5 screenshot grid for 55 scenes)
+        float cardGap = 5.5f * (scale / 0.80f);
+        float cardW = 152.0f * (scale / 0.80f);
         float thumbW = cardW - 10.0f * (scale / 0.80f);
         float thumbH = thumbW * (9.0f / 16.0f);
         float cardFootH = lh + 6.5f * (scale / 0.80f);
@@ -316,9 +316,9 @@ public:
                          isLive ? 0.98f : (isAuto ? 0.90f : 0.56f),
                          isLive ? 0.98f : (isAuto ? 0.93f : 0.58f),
                          isLive ? 1.0f  : (isAuto ? 0.98f : 0.65f),
-                         1.0f, scale * 0.52f);
+                         1.0f, scale * 0.48f);
 
-            float chkW = 3.8f * adv;
+            float chkW = 3.6f * adv;
             float chkH = lh * 0.85f;
             float chkX = tx + thumbW - chkW;
             float chkY = footTextY - 1.0f;
