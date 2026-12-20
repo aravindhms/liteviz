@@ -1,6 +1,6 @@
 # LiteViz
 
-An ultra-lightweight (~524 KB standalone `.exe`, zero external runtime dependencies) system audio visualizer for Windows.
+An ultra-lightweight (~532 KB standalone `.exe`, zero external runtime dependencies) system audio visualizer for Windows.
 
 LiteViz captures whatever audio is playing on your default Windows playback device via **WASAPI Loopback** (Spotify, YouTube, browsers, VLC, games, etc.) and renders **55 GPU-accelerated reactive shaders** in **Direct3D 11**. Designed to run smoothly when your PC is idle or alongside daily work, with minimal CPU/memory footprint and an optional 30 FPS Eco Mode.
 
@@ -24,7 +24,7 @@ Grab the latest standalone `liteviz.exe` from [Releases](https://github.com/arav
 
 - **System-Wide Audio Capture**: WASAPI loopback capture with a 2048-point Hann-windowed FFT, 64 logarithmic frequency bands, waveform capture, onset/beat detection, and automatic gain control (AGC).
 - **55 Built-In Visualizers**: From neon waveform mosaics, LED equalizers, MIDI pads, and polyrhythmic rings to volumetric fire, cosmic tunnels, fractal grids, and ambient night skies.
-- **Visual Settings Grid (`M` / `Tab` / Right-Click)**: Windows-style UI with live-rendered scene preview thumbnails so you can pick scenes at a glance, choose which scenes belong in Auto-Cycle, toggle **Random / Shuffle (`R`)** (enabled by default, plus one-click `Pick Random Viz Now`), and tweak every option with automatic saving to `liteviz.ini`.
+- **Tabbed Scrollable Settings UI (`M` / `Tab` / Right-Click)**: Spacious Windows-style two-tab interface with a large scrollable **Visualizers (55)** preview browser (mouse wheel, `PgUp`/`PgDn`, `< Prev` / `Next >`, scrollbar), quick **Auto/Shuffle/Random** bar, and a dedicated **Playback & Settings** tab with descriptions and automatic saving to `liteviz.ini`.
 - **Flexible Display Modes**: Fullscreen (`F` / `F11` / Double-Click), borderless window (`B`), Always-on-Top (`T`), Eco Mode 30 FPS cap (`E`), Keep-Screen-Awake toggle (`K`), and auto-hiding HUD + cursor after 2.5 seconds of inactivity.
 
 ## Scenes

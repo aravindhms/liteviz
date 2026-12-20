@@ -182,6 +182,12 @@ void executeSettingsAction(AppState* app, SettingsActions::Type action, int para
         app->settings.open = false;
         triggerOsd(app);
         return;
+    case SettingsActions::SwitchTab:
+        app->settings.setTab(param);
+        return;
+    case SettingsActions::ScrollRows:
+        app->settings.scrollBy(param);
+        return;
     case SettingsActions::ToggleAutoScene:
         if (param >= 0 && param < kSceneCount) {
             bool nextVal = !app->cfg.autoScenes[param];
@@ -807,17 +813,33 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (app->osdAlpha > 0.05f && app->osdBtnW > 0.0f &&
                 mx >= app->osdBtnX && mx <= app->osdBtnX + app->osdBtnW &&
                 my >= app->osdBtnY && my <= app->osdBtnY + app->osdBtnH) {
-                app->settings.open = true;
+                app->settings.onOpen(app->cfg.sceneIdx);
                 app->showHelp = false;
                 return 0;
             }
         }
         return 0;
     }
+    case WM_MOUSEWHEEL: {
+        if (app && app->settings.open) {
+            int delta = GET_WHEEL_DELTA_WPARAM(wp);
+            if (delta != 0) {
+                int step = (delta > 0) ? -1 : 1;
+                app->settings.scrollBy(step);
+                triggerOsd(app);
+            }
+            return 0;
+        }
+        break;
+    }
     case WM_RBUTTONUP: {
         if (app) {
-            app->settings.open = !app->settings.open;
-            if (app->settings.open) app->showHelp = false;
+            if (app->settings.open) {
+                app->settings.open = false;
+            } else {
+                app->settings.onOpen(app->cfg.sceneIdx);
+                app->showHelp = false;
+            }
             triggerOsd(app);
         }
         return 0;
@@ -849,8 +871,12 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         triggerOsd(app);
 
         if (wp == 'M' || wp == VK_TAB) {
-            app->settings.open = !app->settings.open;
-            if (app->settings.open) app->showHelp = false;
+            if (app->settings.open) {
+                app->settings.open = false;
+            } else {
+                app->settings.onOpen(app->cfg.sceneIdx);
+                app->showHelp = false;
+            }
             return 0;
         }
 
@@ -860,6 +886,12 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             switch (wp) {
             case VK_ESCAPE:
                 app->settings.open = false;
+                return 0;
+            case VK_PRIOR:
+                app->settings.scrollBy(-3);
+                return 0;
+            case VK_NEXT:
+                app->settings.scrollBy(3);
                 return 0;
             case VK_UP:
                 app->settings.moveSelectionVertical(-1);

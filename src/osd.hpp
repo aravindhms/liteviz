@@ -292,6 +292,7 @@ float4 main(PSIn i) : SV_Target {
         sd.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
         sd.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
         sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+        sd.MaxLOD = D3D11_FLOAT32_MAX;
         if (FAILED(dev_->CreateSamplerState(&sd, &sampler_))) return false;
 
         D3D11_RASTERIZER_DESC rd{};
@@ -384,19 +385,34 @@ float4 main(PSIn i) : SV_Target {
         D3D11_TEXTURE2D_DESC td{};
         td.Width = texW;
         td.Height = texH;
-        td.MipLevels = 1;
+        td.MipLevels = 0;
         td.ArraySize = 1;
         td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
         td.SampleDesc.Count = 1;
-        td.Usage = D3D11_USAGE_IMMUTABLE;
-        td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        td.Usage = D3D11_USAGE_DEFAULT;
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+        td.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
 
-        D3D11_SUBRESOURCE_DATA init{ bits, texW * 4, 0 };
         ID3D11Texture2D* tex = nullptr;
-        HRESULT hr = dev_->CreateTexture2D(&td, &init, &tex);
+        HRESULT hr = dev_->CreateTexture2D(&td, nullptr, &tex);
         if (SUCCEEDED(hr) && tex) {
+            ctx_->UpdateSubresource(tex, 0, nullptr, bits, texW * 4, 0);
             hr = dev_->CreateShaderResourceView(tex, nullptr, &fontSrv_);
             tex->Release();
+            if (SUCCEEDED(hr) && fontSrv_) {
+                ctx_->GenerateMips(fontSrv_);
+            }
+        } else {
+            td.MipLevels = 1;
+            td.Usage = D3D11_USAGE_IMMUTABLE;
+            td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            td.MiscFlags = 0;
+            D3D11_SUBRESOURCE_DATA init{ bits, texW * 4, 0 };
+            hr = dev_->CreateTexture2D(&td, &init, &tex);
+            if (SUCCEEDED(hr) && tex) {
+                hr = dev_->CreateShaderResourceView(tex, nullptr, &fontSrv_);
+                tex->Release();
+            }
         }
 
         SelectObject(memDc, oldFont);
