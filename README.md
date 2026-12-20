@@ -1,8 +1,8 @@
 # LiteViz
 
-An ultra-lightweight (~548 KB standalone `.exe`, zero external runtime dependencies) system audio visualizer for Windows.
+An ultra-lightweight (~581 KB standalone `.exe`, zero external runtime dependencies) system audio visualizer for Windows.
 
-LiteViz captures whatever audio is playing on your default Windows playback device via **WASAPI Loopback** (Spotify, YouTube, browsers, VLC, games, etc.) and renders **64 GPU-accelerated reactive shaders** in **Direct3D 11**. Designed to run smoothly when your PC is idle or alongside daily work, with minimal CPU/memory footprint and an optional 30 FPS Eco Mode.
+LiteViz captures whatever audio is playing on your default Windows playback device via **WASAPI Loopback** (Spotify, YouTube, browsers, VLC, games, etc.) and renders **77 GPU-accelerated reactive shaders** in **Direct3D 11**. Designed to run smoothly when your PC is idle or alongside daily work, with minimal CPU/memory footprint and an optional 30 FPS Eco Mode.
 
 ## Download
 
@@ -10,7 +10,7 @@ Grab the latest standalone `liteviz.exe` from [Releases](https://github.com/arav
 
 ## Screenshots
 
-### Visual Settings & 64-Scene Selector (`M` / `Tab`)
+### Visual Settings & 77-Scene Selector (`M` / `Tab`)
 ![LiteViz Settings UI](assets/settings.png)
 
 ### Visualizer Gallery
@@ -23,8 +23,8 @@ Grab the latest standalone `liteviz.exe` from [Releases](https://github.com/arav
 ## Features
 
 - **System-Wide Audio Capture**: WASAPI loopback capture with a 2048-point Hann-windowed FFT, 64 logarithmic frequency bands, waveform capture, onset/beat detection, and automatic gain control (AGC).
-- **64 Built-In Visualizers**: From neon waveform mosaics, LED equalizers, MIDI pads, and polyrhythmic rings to volumetric fire, cosmic tunnels, fractal grids, and ambient night skies.
-- **Tabbed Scrollable Settings UI (`M` / `Tab` / Right-Click)**: Spacious Windows-style two-tab interface with a large scrollable **Visualizers (64)** preview browser (mouse wheel, `PgUp`/`PgDn`, `< Prev` / `Next >`, scrollbar), quick **Auto/Shuffle/Random** bar, and a dedicated **Playback & Settings** tab with descriptions and automatic saving to `liteviz.ini`.
+- **77 Built-In Visualizers**: From neon waveform mosaics, LED equalizers, MIDI pads, and polyrhythmic rings to volumetric fire, cosmic tunnels, fractal grids, and ambient night skies.
+- **Tabbed Scrollable Settings UI (`M` / `Tab` / Right-Click)**: Spacious Windows-style two-tab interface with a large scrollable **Visualizers (77)** preview browser (mouse wheel, `PgUp`/`PgDn`, `< Prev` / `Next >`, scrollbar), quick **Auto/Shuffle/Random** bar, and a dedicated **Playback & Settings** tab with descriptions and automatic saving to `liteviz.ini`.
 - **Flexible Display Modes**: Fullscreen (`F` / `F11` / Double-Click), borderless window (`B`), Always-on-Top (`T`), Eco Mode 30 FPS cap (`E`), Keep-Screen-Awake toggle (`K`), and auto-hiding HUD + cursor after 2.5 seconds of inactivity.
 
 ## Scenes
@@ -93,6 +93,19 @@ Grab the latest standalone `liteviz.exe` from [Releases](https://github.com/arav
 62. **Halo Rainbow** — 7-tap smoothed rainbow angular FFT halo
 63. **Synesthetic Rings** — Rotating overlapping orbital circle interference
 64. **LED Disco Globe** — 3D beveled mirrored grid globe with glowing EQ ring
+65. **Teal Segment EQ** — 24-bar teal segmented equalizer matrix with peak hold
+66. **Brain Core** — Folded kaleidoscopic neural ray-marching mosaic
+67. **Wiggly Ring** — RGB-diverged audio-wiggling circular waveform
+68. **Neural Lava** — Molten amber multi-octave cellular interference glow
+69. **MusicBoy EQ** — Retro olive monochrome handheld LCD spectrum matrix
+70. **Lissajous Beam** — Glowing blue-gold Lissajous ribbon with beat dispersion
+71. **Music Tunnel** — 3D neon cube tunnel with traveling polar frequency waves
+72. **12-EDO Spiral** — Musical pitch chromatic spiral across 12 semitone steps
+73. **Bass Speaker** — Rippling metallic hex speaker grill with acoustic waves
+74. **Cosmic Disc** — Volumetric 36-ring tilted filament accretion disc
+75. **Dot Globe** — 3D white Voronoi dot-matrix rotating sphere
+76. **My Beat Ring** — Shaking neon beat ring, 40 radial bars, and cosmic starfield
+77. **Pixel Frequencies** — Circular rainbow dot-lattice spectrum visualizer
 
 ## Usage & CLI Flags
 
@@ -108,7 +121,7 @@ Optional command-line flags:
 | `-b`, `--borderless` | Start in borderless window mode |
 | `-t`, `--top` | Keep window always on top |
 | `-e`, `--eco` | Eco mode (30 FPS cap for minimal GPU/battery usage) |
-| `-s <1..64>`, `--scene <1..64>` | Start on a specific scene number |
+| `-s <1..77>`, `--scene <1..77>` | Start on a specific scene number |
 | `--no-auto` | Disable 30-second automatic scene cycling |
 | `--shuffle` / `--no-shuffle` | Enable (default) or disable random scene shuffling |
 
@@ -144,4 +157,4 @@ build.bat
 
 ## Acknowledgments
 
-Built with native Win32, Direct3D 11, DXGI, and WASAPI. Scenes 23–64 incorporate HLSL adaptations inspired by community Shadertoy visualizers (`lsdGR8`, `XsGBzK`, `4tS3W3`, `lsffWX`, `MsBXRK`, `ldKSDh`, `wsjXzD`, `XXjXzz`, `fcBGzc`, `NXVXDz`, `33yyDd`, `NcdXW4`, `XfVyDK`, `4lySzy`, `W3y3Wy`, `tlf3R8`, `33dfzr`, `lcjBzt`, `dlfcWS`, `f3jSDV`, `4fVcDK`, `sXtSDS`, `wXfcDl`, `fcyGRV`, `dtlfDl`, `NttSRS`, `msVBRc`, `4sKBDW`, `3tsczj`, `tccXR2`, `fXV3zd`, `WfyczG`, `WXGBDm`, `Xs3yDH`, `tlySzm`, `Msf3Dn`, `MdfBz7`, `XdfcWl`, `3lsXRf`, `fsK3RD`, `Wt2cWR`, `dstyRl`).
+Built with native Win32, Direct3D 11, DXGI, and WASAPI. Scenes 23–77 incorporate HLSL adaptations inspired by community Shadertoy visualizers (`lsdGR8`, `XsGBzK`, `4tS3W3`, `lsffWX`, `MsBXRK`, `ldKSDh`, `wsjXzD`, `XXjXzz`, `fcBGzc`, `NXVXDz`, `33yyDd`, `NcdXW4`, `XfVyDK`, `4lySzy`, `W3y3Wy`, `tlf3R8`, `33dfzr`, `lcjBzt`, `dlfcWS`, `f3jSDV`, `4fVcDK`, `sXtSDS`, `wXfcDl`, `fcyGRV`, `dtlfDl`, `NttSRS`, `msVBRc`, `4sKBDW`, `3tsczj`, `tccXR2`, `fXV3zd`, `WfyczG`, `WXGBDm`, `Xs3yDH`, `tlySzm`, `Msf3Dn`, `MdfBz7`, `XdfcWl`, `3lsXRf`, `fsK3RD`, `Wt2cWR`, `dstyRl`, `wfdGW8`, `ft3yzN`, `4sK3WG`, `WfsSWl`, `WXdBD8`, `NcSGDD`, `s3jSWz`, `X3jXDw`, `sflXz4`, `NX2Szy`, `tf3fDf`, `t3ScRD`, `tfV3WG`).
