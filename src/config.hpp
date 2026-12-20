@@ -12,7 +12,7 @@
 #include <string>
 
 struct VizConfig {
-    static constexpr int MAX_SCENES = 64;
+    static constexpr int MAX_SCENES = 128;
 
     int sceneIdx = 0;
     bool autoCycle = true;
