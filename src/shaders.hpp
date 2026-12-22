@@ -3571,7 +3571,8 @@ float4 main(PSIn inp) : SV_Target {
 
     float2 center = float2(0.0, 0.0);
     float3 col = float3(0.0, 0.0, 0.0);
-    for (int i = 0; i < 48; ++i) {
+    for (int i = 0; i < 32; ++i) {
+        if (sCircRad < 1e-4) break;
         float2 p = uv - center;
         float ang = nearestMultFM(safeAtan2(p.y, p.x), divAng);
         center += (sCircRad / rat) * float2(cos(ang), sin(ang));
@@ -3711,15 +3712,17 @@ float4 main(PSIn inp) : SV_Target {
                    + (0.28 + 0.18 * sin(fi * 0.7 - uTime * 2.5)) * (1.0 - sig);
         fft1 = clamp(fft1 + 0.16 * uAudio.w, 0.06, 1.15);
 
-        float pa = hash21(float2(fi, 3.17)) * 6.2831853 + uTime * (0.08 + 0.06 * frac(fi * 0.37)) * ((i % 2 == 0) ? 1.0 : -1.0);
+        float pa = hash21(float2(fi, 3.17)) * 6.2831853 + uTime * (0.08 + 0.06 * frac(fi * 0.37)) * (((uint)i % 2u == 0u) ? 1.0 : -1.0);
         float pr = fft1 * (0.14 + 0.42 * frac(fi * 0.618));
         float2 c1 = float2(cos(pa), sin(pa)) * pr;
         float2 c2 = float2(cos(pa + 0.24), sin(pa + 0.24)) * (fft1 * 0.14 * frac(fi * 0.271 + 0.3));
 
         float d1 = length(uv - c1);
         float d2 = length(uv - c1 - c2);
-        float b1 = 1.0 / pow(0.024 + d1 * 15.0, 2.0);
-        float b2 = 1.0 / pow(0.020 + d2 * 22.0, 2.0);
+        float k1 = 0.024 + d1 * 15.0;
+        float k2 = 0.020 + d2 * 22.0;
+        float b1 = 1.0 / (k1 * k1);
+        float b2 = 1.0 / (k2 * k2);
 
         float3 pCol = float3(0.45 + 0.55 * fft1, 0.32 + 0.40 * sin(fi * 0.6 + uTime * 0.5), clamp(fft1 + 0.45, 0.35, 1.0));
         col += pCol * (b1 * 0.045 + b2 * 0.065) * (0.65 + 0.85 * fft1);
@@ -4192,11 +4195,9 @@ float4 main(PSIn inp) : SV_Target {
 
 // Scene 70: Lissajous Beam (Shadertoy NcSGDD by QuantizedVision)
 inline constexpr const char* kSceneLissajousBeam = R"HLSL(
-float2 lissajousPt(float u, float t, float bass, float mid, float sig) {
+float2 lissajousPt(float u, float t, float ax, float ay, float sig) {
     float wx = sampleWave(frac(u + 0.07 * t)) * (0.55 + 0.65 * sig) + 0.22 * sin(u * 18.0 + t * 2.0) * (1.0 - sig);
     float wy = sampleWave(frac(u * 0.73 + 0.11 * t)) * (0.55 + 0.65 * sig) + 0.22 * cos(u * 14.0 - t * 1.7) * (1.0 - sig);
-    float ax = 2.0 + floor(3.0 + 4.0 * mid);
-    float ay = 3.0 + floor(2.0 + 5.0 * bass);
     return float2(0.75, 0.62) * float2(
         sin(6.2831853 * (ax * u + 0.09 * t) + 0.8 * wx),
         sin(6.2831853 * (ay * u - 0.07 * t) + 0.8 * wy)
@@ -4218,14 +4219,19 @@ float4 main(PSIn inp) : SV_Target {
     float mid  = sampleSpec(0.14) * (0.65 + 0.55 * sig) + 0.28 * (1.0 - sig);
     float high = sampleSpec(0.34) * (0.65 + 0.55 * sig) + 0.25 * (1.0 - sig);
     float t = uTime * 0.65 + uAudioTime * 0.35;
+    float ax = 2.0 + floor(3.0 + 4.0 * mid);
+    float ay = 3.0 + floor(2.0 + 5.0 * bass);
 
-    float dMin = 1e9;
-    float2 prev = lissajousPt(0.0, t, bass, mid, sig);
-    for (int i = 1; i <= 48; ++i) {
-        float u = (float)i / 48.0;
-        float2 cur = lissajousPt(u, t, bass, mid, sig);
-        dMin = min(dMin, lissSegDist(uv, prev, cur));
-        prev = cur;
+    float dMin = length(max(abs(uv) - float2(0.95, 0.80), 0.0)) + 0.20;
+    if (abs(uv.x) < 1.35 && abs(uv.y) < 1.15) {
+        dMin = 1e9;
+        float2 prev = lissajousPt(0.0, t, ax, ay, sig);
+        for (int i = 1; i <= 32; ++i) {
+            float u = (float)i / 32.0;
+            float2 cur = lissajousPt(u, t, ax, ay, sig);
+            dMin = min(dMin, lissSegDist(uv, prev, cur));
+            prev = cur;
+        }
     }
 
     float beam = 0.016 / (dMin + 0.0025);
@@ -4477,10 +4483,10 @@ float4 cdMapSlab(float3 q, CosmicState st) {
     float ringStart = 0.190;
     float ringStep = 0.073;
     float ringCount = 36.0;
-    float approxRing = floor((rad - ringStart) / ringStep + 0.5);
+    float approxRing = floor((rad - ringStart) / ringStep);
 
     float4 nearest = float4(1000.0, 0.0, 0.0, 0.0);
-    for (int off = -1; off <= 1; ++off) {
+    for (int off = 0; off <= 1; ++off) {
         float id = clamp(approxRing + (float)off, 0.0, ringCount - 1.0);
         float rp = id / (ringCount - 1.0);
         float audio = clamp(lerp(st.bass, st.treble, rp) * 0.80 + st.mid * 0.20, 0.0, 1.45);
@@ -4556,9 +4562,9 @@ float4 main(PSIn inp) : SV_Target {
 
     float midR = length(roQ.xy + 0.5 * (tNear + tFar) * rdQ.xy);
     if (tFar > tNear && midR < 3.15) {
-        float stepLen = (tFar - tNear) / 10.0;
+        float stepLen = (tFar - tNear) / 8.0;
         float trans = 1.0;
-        for (int stepIdx = 0; stepIdx < 10; ++stepIdx) {
+        for (int stepIdx = 0; stepIdx < 8; ++stepIdx) {
             float travel = tNear + ((float)stepIdx + 0.5) * stepLen;
             float3 q = cdWarpDisc(roQ + rdQ * travel, st);
             float4 sc = cdMapSlab(q, st);
