@@ -73,6 +73,8 @@ struct AppState {
     int width = 1280;
     int height = 720;
     bool needResize = false;
+    bool occluded = false;
+    int recoveryAttempts = 0;
     bool running = true;
     bool fullscreen = false;
     bool wantFullscreen = false;
@@ -301,7 +303,7 @@ bool createBackbufferRtv(AppState* app) {
 }
 
 bool resizeBackbuffer(AppState* app) {
-    if (!app->swapChain) return false;
+    if (!app->swapChain || app->width <= 0 || app->height <= 0) return false;
     if (app->backRtv) {
         app->ctx->OMSetRenderTargets(0, nullptr, nullptr);
         app->backRtv->Release();
@@ -316,14 +318,14 @@ bool resizeBackbuffer(AppState* app) {
 bool initD3D11(AppState* app, std::string& err) {
     DXGI_SWAP_CHAIN_DESC scd{};
     scd.BufferCount = 2;
-    scd.BufferDesc.Width = static_cast<UINT>(app->width);
-    scd.BufferDesc.Height = static_cast<UINT>(app->height);
+    scd.BufferDesc.Width = static_cast<UINT>(std::max(1, app->width));
+    scd.BufferDesc.Height = static_cast<UINT>(std::max(1, app->height));
     scd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     scd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     scd.OutputWindow = app->hwnd;
     scd.SampleDesc.Count = 1;
     scd.Windowed = TRUE;
-    scd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+    scd.SwapEffect = static_cast<DXGI_SWAP_EFFECT>(4); // DXGI_SWAP_EFFECT_FLIP_DISCARD
 
     D3D_FEATURE_LEVEL flOut = D3D_FEATURE_LEVEL_10_0;
     const D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0 };
@@ -333,6 +335,14 @@ bool initD3D11(AppState* app, std::string& err) {
         levels, 3, D3D11_SDK_VERSION,
         &scd, &app->swapChain, &app->dev, &flOut, &app->ctx
     );
+    if (FAILED(hr)) {
+        scd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+        hr = D3D11CreateDeviceAndSwapChain(
+            nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0,
+            levels, 3, D3D11_SDK_VERSION,
+            &scd, &app->swapChain, &app->dev, &flOut, &app->ctx
+        );
+    }
     if (FAILED(hr)) {
         hr = D3D11CreateDeviceAndSwapChain(
             nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0,
@@ -595,10 +605,45 @@ void generateThumbnails(AppState* app) {
 
 void cleanupD3D11(AppState* app);
 
+void recoverD3D11Device(AppState* app) {
+    if (app->recoveryAttempts >= 3) {
+        app->running = false;
+        PostQuitMessage(1);
+        return;
+    }
+    ++app->recoveryAttempts;
+    cleanupD3D11(app);
+    Sleep(300);
+    std::string recoverErr;
+    if (initD3D11(app, recoverErr) && app->osd.init(app->dev, app->ctx)) {
+        generateThumbnails(app);
+        app->occluded = false;
+    } else {
+        app->running = false;
+        PostQuitMessage(1);
+    }
+}
+
 void renderFrame(AppState* app, float dt) {
+    if (app->occluded) {
+        HRESULT testHr = app->swapChain ? app->swapChain->Present(0, DXGI_PRESENT_TEST) : E_FAIL;
+        if (testHr == DXGI_STATUS_OCCLUDED) {
+            Sleep(100);
+            return;
+        }
+        if (testHr == DXGI_ERROR_DEVICE_REMOVED || testHr == DXGI_ERROR_DEVICE_RESET) {
+            recoverD3D11Device(app);
+            return;
+        }
+        app->occluded = false;
+    }
     if (app->needResize) {
         app->needResize = false;
-        resizeBackbuffer(app);
+        if (!resizeBackbuffer(app)) {
+            HRESULT rem = app->dev ? app->dev->GetDeviceRemovedReason() : S_OK;
+            if (FAILED(rem)) recoverD3D11Device(app);
+            return;
+        }
     }
     if (!app->backRtv) return;
 
@@ -746,16 +791,13 @@ void renderFrame(AppState* app, float dt) {
         app->osd.endOverlay();
     }
 
-    HRESULT hr = app->swapChain->Present(app->cfg.ecoMode ? 0 : 1, 0);
-    if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
-        cleanupD3D11(app);
-        std::string recoverErr;
-        if (initD3D11(app, recoverErr) && app->osd.init(app->dev, app->ctx)) {
-            generateThumbnails(app);
-        } else {
-            app->running = false;
-            PostQuitMessage(1);
-        }
+    HRESULT hr = app->swapChain->Present(1, 0);
+    if (hr == DXGI_STATUS_OCCLUDED) {
+        app->occluded = true;
+    } else if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
+        recoverD3D11Device(app);
+    } else if (SUCCEEDED(hr)) {
+        app->recoveryAttempts = 0;
     }
 }
 
@@ -1041,6 +1083,9 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         break;
     }
+    case WM_DISPLAYCHANGE:
+        if (app) app->needResize = true;
+        return 0;
     case WM_CLOSE:
     case WM_DESTROY:
         if (app) app->running = false;
@@ -1074,6 +1119,10 @@ void parseArgs(int argc, wchar_t** argv, AppState& app, bool& startFullscreen) {
 }
 
 void cleanupD3D11(AppState* app) {
+    if (app->ctx) {
+        app->ctx->ClearState();
+        app->ctx->Flush();
+    }
     app->osd.destroy();
     for (int i = 0; i < kSceneCount; ++i) {
         if (app->thumbSrvs[i]) { app->thumbSrvs[i]->Release(); app->thumbSrvs[i] = nullptr; }
